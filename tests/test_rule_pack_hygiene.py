@@ -464,20 +464,49 @@ def test_athar_v050_redirect_stub_and_opx_indicators_present() -> None:
 
     yara = (RULES_ROOT / "yara" / "artex_scopeweaver_artifacts.yar").read_text(encoding="utf-8")
     assert "$title_artex_exact" in yara and "$redir_tasks" in yara
-    assert "filesize < 64KB and (($title_artex_exact and $redir_tasks) or any of ($title_luan1ao, $title_pentestcode, $title_xalgorix))" in yara
+    assert "filesize < 64KB and (($title_artex_exact and $redir_tasks) or any of ($title_luan1ao, $title_pentestcode, $title_xalgorix, $title_aida, $title_bugtraceai, $title_decepticon, $title_mergen, $title_nyxstrike, $title_openkritt))" in yara
 
     intel = (RULES_ROOT / "intel_hunting" / "enterprise_intel_hunt_queries.md").read_text(encoding="utf-8")
     assert "376abrpuqh_at.css" in intel and "18800" in intel
     assert "url=/function/tasks/" in intel and "huntio" in intel
 
-    # Athar PR #64: LuaN1aoAgent, PentestCode, Xalgorix exact title SIDs + exact YARA UTF-8 hex + CyberStrikeAI/RedAgents
-    for sid in ("sid:9100023;", "sid:9100024;", "sid:9100025;", "sid:9100026;"):
+    # Athar PR #64, #68 (PT/RU titles), #86 (6 high-confidence AOFs) + /api/health SID
+    for sid in ("sid:9100023;", "sid:9100024;", "sid:9100025;", "sid:9100026;", "sid:9100027;"):
         assert sid in suri, f"Missing expected Suricata {sid}"
     assert "http.content_type; content:\"json\";" in suri
     assert 'content:"<title>PentestCode</title>";' in suri
-    expected_luan1ao_hex = " ".join(f"{b:02X}" for b in "<title>鸾鸟渗透智能体 · Agent Workbench</title>".encode("utf-8"))
-    expected_xalgorix_hex = " ".join(f"{b:02X}" for b in "<title>Xalgorix — Security Scanner</title>".encode("utf-8"))
-    assert expected_luan1ao_hex in yara, "YARA $title_luan1ao UTF-8 hex mismatch"
-    assert expected_xalgorix_hex in yara, "YARA $title_xalgorix UTF-8 hex mismatch"
-    assert "$title_pentestcode" in yara
-    assert all(tok in intel for tok in ("LuaN1aoAgent", "PentestCode", "Xalgorix", "RedAgents", "4096", "9137", "/api/health", '"service":"artex"'))
+    for label, phrase in (
+        ("$title_luan1ao", "<title>鸾鸟渗透智能体 · Agent Workbench</title>"),
+        ("$title_xalgorix", "<title>Xalgorix — Security Scanner</title>"),
+        ("$console_pt", "Console de teste de penetração autônomo"),
+        ("$console_ru", "Консоль автономного пентеста"),
+        ("$title_decepticon", "<title>Decepticon — Autonomous Red Team Platform</title>"),
+        ("$title_mergen", "<title>MERGEN — Arsenal</title>"),
+        ("$title_openkritt", "<title>open·kritt</title>"),
+    ):
+        expected_hex = " ".join(f"{b:02X}" for b in phrase.encode("utf-8"))
+        assert expected_hex in yara, f"YARA {label} UTF-8 hex mismatch"
+    assert all(tok in yara for tok in ("$title_pentestcode", "$title_aida", "$title_bugtraceai", "$title_nyxstrike"))
+    assert all(
+        tok in intel
+        for tok in (
+            "LuaN1aoAgent",
+            "PentestCode",
+            "Xalgorix",
+            "RedAgents",
+            "4096",
+            "9137",
+            "/api/health",
+            '"service":"artex"',
+            "Console de teste de penetração autônomo",
+            "Консоль автономного пентеста",
+            "AIDA",
+            "BugTraceAI-WEB",
+            "Decepticon",
+            "Mergen MCP",
+            "NyxStrike",
+            "open-kritt",
+            "cyber-harness",
+            "RedCell",
+        )
+    )

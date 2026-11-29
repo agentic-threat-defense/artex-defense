@@ -134,6 +134,36 @@ class MockTargetHandler(BaseHTTPRequestHandler):
             )
         elif path == "/api/health":
             self._send(200, b'{"status":"ok","service":"artex"}', "application/json")
+        elif path == "/cti-pt-ru-blog":
+            self._send(
+                200,
+                "<!DOCTYPE html><html><head><title>CTI Advisory</title></head><body>ARTEX uses Console de teste de penetração autônomo and Консоль автономного пентеста titles.</body></html>".encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+        elif path == "/nearmiss-playground":
+            self._send(
+                200,
+                "<!DOCTYPE html><html><head><title>BugStore | The Hive — A BugTraceAI Playground</title></head><body>OK</body></html>".encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+        elif path == "/console-pt":
+            self._send(
+                200,
+                "<!DOCTYPE html><html><head><title>Pentex — Console de teste de penetração autônomo</title></head><body>Mock PT console</body></html>".encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+        elif path == "/console-ru":
+            self._send(
+                200,
+                "<!DOCTYPE html><html><head><title>ARTEX — Консоль автономного пентеста</title></head><body>Mock RU console</body></html>".encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
+        elif path == "/console-decepticon":
+            self._send(
+                200,
+                "<!DOCTYPE html><html><head><title>Decepticon — Autonomous Red Team Platform</title></head><body>Mock Decepticon</body></html>".encode("utf-8"),
+                "text/html; charset=utf-8",
+            )
         elif path == "/console-luan1ao":
             self._send(
                 200,

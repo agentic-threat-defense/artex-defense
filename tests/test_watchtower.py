@@ -84,6 +84,8 @@ def test_validate_feed_url_enforces_https_and_strict_allowlist() -> None:
     assert WATCHTOWER_RELEVANCE_RE.search("Salt Typhoon and Crystal Typhoon edge abuse update")
     assert WATCHTOWER_RELEVANCE_RE.search("Athar PR #64 adds Xalgorix, PentestCode, and LuaN1aoAgent rules")
     assert WATCHTOWER_RELEVANCE_RE.search("ThreatBook retires CyberStrikeAI OSS in favor of RedAgents")
+    assert WATCHTOWER_RELEVANCE_RE.search("ARTEX — Console de teste de penetração autônomo and Консоль автономного пентеста")
+    assert WATCHTOWER_RELEVANCE_RE.search("Athar PR #86 adds NyxStrike, BugTraceAI, Mergen MCP, and open-kritt")
     for spec in DEFAULT_FEEDS:
         validate_feed_url(spec.url)
 

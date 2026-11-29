@@ -63,8 +63,8 @@ host.services:(port=8080 and endpoints.http.body=~"(?i)(Sub2API|Subscription to 
 **Censys / Hunt.io — Exact ARTEX Console Routes, Cookie, Cert & UI Asset MD5s (Theori AIPT / Hunt.io):**
 - Unique ARTEX routes (`HTTP 200`): `/api/exploration/`, `/api/intercept/`, `/api/sync/scopesentry`, `/api/llm/profiles`, `/api/llm/records`, `/function/tasks`, `/function/findings`, `/function/traffic`, `/function/llm-records`, `/function/workspace`, `/system/intercept`
 - **Athar Portable Service-Fingerprint Pivots (`Athar-HQ/Athar`, DRL 1.1 — Gameel Ali `@MalGamy12` & Florian Roth `@cyb3rops`):**
-  - **Console Title Suffixes (all rebrands, incl. NKW, LMTex, MiniHunter, GOOGTEX, HekerAI, ExploitFinder, RedOps):** Chinese `自主渗透测试控制台`, Korean `자율 침투 테스트 콘솔`, English `Autonomous Penetration Testing Console`, and meta tag `LLM 驱动的自主渗透测试系统控制台`.
-  - **ARTEX Favicon MurmurHash3:** `-576220750` (Shodan `http.favicon.hash:-576220750`, FOFA `icon_hash="-576220750"`; invert with `icon_hash!="-576220750"` alongside `body="/function/tasks"` to isolate non-ARTEX rebrands).
+  - **Console Title Suffixes (5 languages across all rebrands, incl. NKW, LMTex, MiniHunter, GOOGTEX, HekerAI, ExploitFinder, RedOps, ScopeWeaver, Pentex):** Chinese `自主渗透测试控制台`, Korean `자율 침투 테스트 콘솔`, English `Autonomous Penetration Testing Console`, Brazilian Portuguese `Console de teste de penetração autônomo`, Russian `Консоль автономного пентеста` (`Athar` PR #68), and meta tag `LLM 驱动的自主渗透测试系统控制台`.
+  - **ARTEX Favicon MurmurHash3:** `-576220750` (Shodan `http.favicon.hash:-576220750`, FOFA `icon_hash="-576220750"`; note **ScopeWeaver** ships ARTEX's stock `-576220750` favicon unchanged — invert with `icon_hash!="-576220750"` alongside `body="/function/tasks"` to isolate custom-icon rebrands).
   - **AntiFox Wildcard-DNS TLS SAN (TCP 443):** `^antifox\..+\.nip\.io$` (avoid generic `*.sslip.io` / `*.nip.io` without the `antifox.` prefix).
   - **Title-Stripped Rebrand Stylesheets (`urlscan.io` `hash:` — catches VaptX, ARTIFEX, HACK DOG, Cybrion, ArkanaAI, DAO, HekerAI, AntiFox, OPX):** `/_next/static/chunks/4384baud_6ozc.css` (`ff75f55ed6baeb22cee166fd7281a5f3b9243678b9b04ae41c8a84ae39cc02f5`, DAO: `37761e79441b9be7852117179316c4893cba3077be14e2dc293a4d87478576ce`), `/_next/static/chunks/376abrpuqh_at.css` (`OPX — 运维控制台`, TCP `18800`, paired with `LLM 驱动的自主渗透测试系统控制台`), `/_next/static/chunks/21_ph5otuqxv2.css` (`c455b9a8cfd0ea9223c9043053f9cf8cc83a6357e78b53800c989f7a6037ec42`), `/_next/static/chunks/3ij6fl1kqv7_b.css` (`c4186f06f5b1c6a89e47736f5ef32d037917f52c3c6e6e5df0b54ec571373e77`), `/_next/static/chunks/2ks5kxw4iystr.css` (`c37a40193c02b10c9e6b71141b9cde1f132f1a0333fbeee0163da067d78fbd80`), `/_next/static/css/eba9231147484ecf.css` (`432281d1bc8715666a33ba779673f805b698d7a229b2fb2a0250eacca9855ceb`).
   - **ARTEX Landing-Page Redirect Stub (`Athar v0.5.0`):** `<title>artex</title>` + `url=/function/tasks/` (`location.replace("/function/tasks/")`) — catches consoles whose `/` root redirects before rendering the main console title. Use `athar convert` (`-t fofa|shodan|censys|zoomeye|modat|urlscan|huntio|nse`) from `https://github.com/Athar-HQ/Athar` to auto-generate queries and Nmap NSE scripts across ARTEX, OPX, Cairn, CyberStrikeAI, PentAGI, RedAmon, Strix, AutoCVE, DeepAudit, LuaN1aoAgent, PentestCode, and Xalgorix.
@@ -85,6 +85,14 @@ host.services:(port=8080 and endpoints.http.body=~"(?i)(Sub2API|Subscription to 
 | **Strix** | Results viewer | `-566184040` | `a6d5ca4b84523e651c7151d0bcb6bc0c132ecc311566bb48ed2da6c82efcb9eb` | — |
 | **AutoCVE** | Web UI | `1166126950` *(SVG icon — FOFA/Censys)* | `a805c431c4208b9bae3a273bc99320ede36aacec4b9f06b57c6a30779bee62b2` | — |
 | **DeepAudit** | `3000` | `-757437337` | `63e81620181b1795051f40ef1c8bcd8e5e3f4df5fb1e22d60a31e251e352ad29` | — |
+| **AIDA** | `31337` | — | — | Exact HTML title `AIDA - AI-Driven Security Assessment` *(exclude report templates)* |
+| **BugTraceAI-WEB** | `6869` | — | — | Exact HTML title `BugTraceAI` *(exclude `BugStore` playground)* |
+| **Decepticon** *(legacy OSS dashboard removed `2026-11`)* | `3000` | — | — | Exact HTML title `Decepticon — Autonomous Red Team Platform` *(exclude Swagger UI)* |
+| **Mergen MCP** | `8000` | — | — | Exact HTML title `MERGEN — Arsenal` *(exclude session reports)* |
+| **NyxStrike** | `8888` | — | — | Exact HTML title `NyxStrike` *(exclude `Security Report — NyxStrike`)* |
+| **open-kritt** | `5173` | — | — | Exact HTML title `open·kritt` *(exclude `kritt.ai` product site)* |
+| **cyber-harness** *(medium-confidence hunt pivot only)* | `8080` | — | — | Exact HTML title `Cyber` **AND** body contains `cyber-theme` (`localStorage.getItem('cyber-theme')`) |
+| **RedCell** *(medium-confidence hunt pivot only)* | `80`, `443`, `5183` | — | — | Exact HTML title `REDCELL` *(verify context; unrelated sites may share title)* |
 - Session cookie: `artex_token=`
 - **Unauthenticated Control-Plane Health Fingerprint (`GET /api/health` → JSON `"service":"artex"`):** Query **passively** via Censys/Shodan/FOFA/Hunt.io before considering any blocklist action (avoid active probing from corporate egress, which tips off operators and may hit compromised third-party hosts):
   - **Censys Platform (CenQL):** ``host.services.endpoints:(path="/api/health" and http.body=~`"service"\s*:\s*"artex"`)`` *(or body-only passive pivot: ``host.services.endpoints.http.body=~`"service"\s*:\s*"artex"` ``)*
@@ -92,7 +100,7 @@ host.services:(port=8080 and endpoints.http.body=~"(?i)(Sub2API|Subscription to 
   - **FOFA:** `body="\"service\":\"artex\""`
 - Self-signed ARTEX X.509 certificate (Hunt.io — observed on `38.244.50[.]120` + 19 consoles): **Issuer Organization (`O`) = `ARTEX`**, 10-year validity, CN = host IP (SHA-256 `C7A884AFCD7F91408921890D9617BEF6BFAC3DAE992BC25BB9C48C0395A60842`) — in CenQL pivot via `host.services.cert.parsed.issuer.organization="ARTEX"`; in HuntSQL pivot via `tls.issuer.organization = 'ARTEX' AND SPLIT(ja4x, '_')[1] = SPLIT(ja4x, '_')[2]`.
 - Next.js UI asset MD5s: `cd3ebd16437d6d3963592f7365dd3980`, `16bf6c5653291854e8c56c8eff7ca20d`
-- Observed operator ports (expanded multi-AOF matrix): `8787` (ARTEX / LuaN1aoAgent default console), `8788` (ARTEX recording proxy), `8790` / `8890` / `8090` (alternate consoles/APIs), `8080` (reverse-proxied ARTEX consoles & co-located `Sub2API`), `18800` (`OPX` rebrand), `18899` (MCP/TAG-217 ARTEX console), `443` (TLS-fronted consoles e.g. AntiFox), `5001`–`5003` / `8082` (CyberStrikeAI), `8443` (PentAGI), `8081` (Cairn), `8888` (HexStrike-AI), `4096` (PentestCode), `9137` (Xalgorix), `3000` (DeepAudit), `8000` / `8001` / `8907` (open staging & UnboundID JNDI/LDAP dirs)
+- Observed operator ports (expanded multi-AOF matrix): `8787` (ARTEX / LuaN1aoAgent default console), `8788` (ARTEX recording proxy), `8790` / `8890` / `8090` (alternate consoles/APIs), `8080` (reverse-proxied ARTEX consoles, `cyber-harness`, & co-located `Sub2API`), `18800` (`OPX` rebrand), `18899` (MCP/TAG-217 ARTEX console), `443` (TLS-fronted consoles e.g. AntiFox), `5001`–`5003` / `8082` (CyberStrikeAI), `8443` (PentAGI), `8081` (Cairn), `8888` (HexStrike-AI / NyxStrike), `4096` (PentestCode), `9137` (Xalgorix), `3000` (DeepAudit / Decepticon), `31337` (AIDA), `6869` (BugTraceAI-WEB), `5173` (open-kritt), `5183` (RedCell), `8000` / `8001` / `8907` (Mergen MCP, open staging, & UnboundID JNDI/LDAP dirs)
 - Exact worker output spill directory layout (for open Python `SimpleHTTP` hunting): `<data>/tasks/<task-id>/i<intent-id>/cmd-output/` + `traffic/_ca/mitmproxy-ca-cert.pem` + `traffic/_index/index.sqlite`
 
 **Hunt.io (HuntSQL — `httpv2` table):**
@@ -102,13 +110,17 @@ FROM httpv2
 WHERE http.headers.raw ILIKE '%WWW-Authenticate%realm="ARTEX"%'
    OR http.body ILIKE '%"service":"artex"%'
    OR http.body ILIKE '%"service": "artex"%'
-   OR (port IN (8787, 8788, 8790, 8890, 8080, 18800, 18899, 5001, 5002, 5003, 8082, 4096, 9137) AND (
+   OR (port IN (8787, 8788, 8790, 8890, 8080, 18800, 18899, 5001, 5002, 5003, 8082, 4096, 9137, 8888, 31337, 6869, 5173) AND (
         html.head.title ILIKE '%自主渗透测试%'
      OR html.head.title ILIKE '%자율 침투 테스트 콘솔%'
      OR html.head.title ILIKE '%Autonomous Penetration Testing Console%'
+     OR html.head.title ILIKE '%Console de teste de penetração autônomo%'
+     OR html.head.title ILIKE '%Консоль автономного пентеста%'
      OR html.head.title ILIKE '%Agent Security Workbench%'
      OR html.head.title ILIKE '%ARTEX MX%'
      OR html.head.title ILIKE '%CyberStrikeAI%'
+     OR html.head.title ILIKE '%Decepticon — Autonomous Red Team Platform%'
+     OR html.head.title ILIKE '%AIDA - AI-Driven Security Assessment%'
      OR http.body ILIKE '%ScopeWeaver%'
      OR http.body ILIKE '%AntiFox%'
      OR http.body ILIKE '%Pojun%'

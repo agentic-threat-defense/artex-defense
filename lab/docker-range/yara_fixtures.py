@@ -97,6 +97,20 @@ def main(out_dir: Path) -> None:
         "<!DOCTYPE html><html><head><title>Xalgorix — Access Terminal</title></head><body></body></html>\n",
         encoding="utf-8",
     )
+    # 8. Athar PR #68 (PT/RU CTI blog body prose) & PR #86 near-miss benign HTML baselines (must all stay 0 FP!)
+    (benign_dir / "benign_cti_pt_ru_blog.html").write_text(
+        "<!DOCTYPE html><html><head><title>CTI Report</title></head>"
+        "<body>Overview of Console de teste de penetração autônomo and Консоль автономного пентеста deployments.</body></html>\n",
+        encoding="utf-8",
+    )
+    (benign_dir / "benign_pr86_bugstore_playground.html").write_text(
+        "<!DOCTYPE html><html><head><title>BugStore | The Hive — A BugTraceAI Playground</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    (benign_dir / "benign_pr86_decepticon_swagger.html").write_text(
+        "<!DOCTYPE html><html><head><title>Decepticon sandbox daemon - Swagger UI</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
 
     # SEEDED FIXTURES (MUST match their expected YARA rules!)
     # 1. Seeded Go ELF with ScopeWeaver + :8787
@@ -158,6 +172,23 @@ def main(out_dir: Path) -> None:
     )
     (seeded_dir / "seeded_xalgorix_console.html").write_text(
         "<!DOCTYPE html><html><head><title>Xalgorix — Security Scanner</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    # 11. Seeded Athar PR #68 (PT/RU ARTEX console titles) & PR #86 (Decepticon, NyxStrike) HTML fixtures
+    (seeded_dir / "seeded_pt_artex_console.html").write_text(
+        "<!DOCTYPE html><html><head><title>ARTEX — Console de teste de penetração autônomo</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    (seeded_dir / "seeded_ru_artex_console.html").write_text(
+        "<!DOCTYPE html><html><head><title>ARTEX — Консоль автономного пентеста</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    (seeded_dir / "seeded_decepticon_console.html").write_text(
+        "<!DOCTYPE html><html><head><title>Decepticon — Autonomous Red Team Platform</title></head><body></body></html>\n",
+        encoding="utf-8",
+    )
+    (seeded_dir / "seeded_nyxstrike_console.html").write_text(
+        "<!DOCTYPE html><html><head><title>NyxStrike</title></head><body></body></html>\n",
         encoding="utf-8",
     )
 

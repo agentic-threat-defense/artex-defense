@@ -217,6 +217,8 @@ def test_athar_pr64_adjacent_aof_keywords_tp_and_nearmiss_tn(tmp_path: Path) -> 
                 '{"timestamp": "2026-11-27T08:00:00Z", "source_host": "srv-aof-01", "actor": "svc", "event_type": "process", "process": "python3", "command_line": "python3 /opt/LuaN1aoAgent/main.py --port 8787"}',
                 '{"timestamp": "2026-11-27T08:00:05Z", "source_host": "srv-aof-01", "actor": "svc", "event_type": "process", "process": "node", "command_line": "node /opt/pentestcode/server.js --port 4096"}',
                 '{"timestamp": "2026-11-27T08:00:10Z", "source_host": "srv-aof-01", "actor": "svc", "event_type": "process", "process": "xalgorix", "command_line": "/usr/local/bin/xalgorix serve --port 9137"}',
+                '{"timestamp": "2026-11-27T08:00:15Z", "source_host": "srv-aof-01", "actor": "svc", "event_type": "process", "process": "python3", "command_line": "python3 /opt/nyxstrike/app.py --port 8888"}',
+                '{"timestamp": "2026-11-27T08:00:20Z", "source_host": "srv-aof-01", "actor": "svc", "event_type": "process", "process": "node", "command_line": "node /opt/BugTraceAI/server.js --port 6869"}',
             ]
         )
         + "\n",
@@ -225,7 +227,7 @@ def test_athar_pr64_adjacent_aof_keywords_tp_and_nearmiss_tn(tmp_path: Path) -> 
     tp = scan_telemetry_file(tp_log)
     assert len(tp) == 1 and "known_artex_artifact" in tp[0].reasons
     inds = " ".join(tp[0].matched_indicators).lower()
-    assert "luan1aoagent" in inds and "pentestcode" in inds and "xalgorix" in inds
+    assert all(k in inds for k in ("luan1aoagent", "pentestcode", "xalgorix", "nyxstrike", "bugtraceai"))
 
     tn_log = tmp_path / "aof_pr64_tn.jsonl"
     tn_log.write_text(
