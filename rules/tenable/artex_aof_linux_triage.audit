@@ -17,7 +17,7 @@
   info          : "Detects ARTEX / de-branded fork recording-proxy artifacts (traffic/_index/index.sqlite, paired with mitmproxy-ca-cert.pem). Generic developer mitmproxy without traffic/_index/index.sqlite does not fail this check."
   solution      : "Investigate any matched path immediately under incident response procedures. Isolate the host if unauthorized ARTEX or rebranded AOF operator tooling is confirmed."
   reference     : "800-53|SI-4,CSF|DE.CM-1,MITRE|T1588.002"
-  cmd           : "hits=$(find /opt /srv /root /home /tmp /var/tmp /dev/shm /usr/local -xdev -maxdepth 5 -path '*/traffic/_index/index.sqlite' 2>/dev/null | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
+  cmd           : "hits=$(find /app /opt /srv /root /home /tmp /var/tmp /dev/shm /usr/local -xdev -maxdepth 5 -path '*/traffic/_index/index.sqlite' 2>/dev/null | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
   expect        : "^CLEAN_NO_MATCH$"
   timeout       : "60"
   dont_echo_cmd : YES
@@ -27,10 +27,10 @@
   system        : "Linux"
   type          : CMD_EXEC
   description   : "ARTEX-LNX-02: Ensure no ARTEX worker cmd-output spill dirs, configs, JWT key, or effort-shim exist"
-  info          : "Checks high-risk directories for ARTEX worker spill layouts (/tasks/<id>/i<id>/cmd-output), artex_config.json, artex.yaml, xcai-effort-shim.py, and /artex/jwt.key."
+  info          : "Checks high-risk directories (including default Docker /app layouts) for ARTEX worker spill layouts (/tasks/<id>/i<id>/cmd-output), artex_config.json, artex.yaml, xcai-effort-shim.py, /artex/jwt.key, or sibling /app/artex + /app/keys/jwt.key."
   solution      : "Verify whether matched files belong to authorized security testing. If unauthorized, quarantine artifacts offline and initiate incident response."
   reference     : "800-53|SI-4,CSF|DE.CM-1,MITRE|T1588.002"
-  cmd           : "hits=$(find /opt /srv /root /home /tmp /var/tmp /dev/shm /etc /usr/local -xdev -maxdepth 5 \\( -name 'artex_config.json' -o -name 'artex.yaml' -o -name 'xcai-effort-shim.py' -o -path '*/artex/jwt.key' -o -path '*/tasks/*/cmd-output' \\) 2>/dev/null | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
+  cmd           : "hits=$(find /app /opt /srv /root /home /tmp /var/tmp /dev/shm /etc /usr/local -xdev -maxdepth 5 \\( -name 'artex_config.json' -o -name 'artex.yaml' -o -name 'xcai-effort-shim.py' -o -path '*/artex/jwt.key' -o -path '*/tasks/*/cmd-output' \\) 2>/dev/null | head -n 20); if [ -f /app/artex ] && { [ -e /app/jwt.key ] || [ -f /app/keys/jwt.key ]; }; then hits=\"${hits}${hits:+ }/app/artex+/app/keys/jwt.key\"; fi; if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
   expect        : "^CLEAN_NO_MATCH$"
   timeout       : "60"
   dont_echo_cmd : YES

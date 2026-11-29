@@ -68,3 +68,19 @@ Treat IPs and open directories as **ephemeral/perishable** (do not hardcode perm
 - **Reported Campaign IPs (Prophet Security / Brandefense / ThreatDefence — verify freshness in GTI/GreyNoise/Team Cymru):** `38.244.50[.]120`, `144.172.64[.]60`, `144.172.64[.]99`, `144.172.64[.]128`, `89.46.234[.]50`
 - **Follow-on Post-Exploitation C2/RATs Observed Alongside ARTEX:** `BLOODALCHEMY`, `WISP`, `vshell`, `AdaptixC2`
 - **Containment Priority:** Rate-limit by **account, session, and API key** (not source IP alone, since operators rotate residential proxy pools), and immediately revoke compromised sessions, OAuth tokens, service principal secrets, and cloud access keys.
+
+---
+
+## 5. Autonomous Agent Deception & Passive Honey-Route Tripwires
+
+Independent research (including Baldur Security's `2026-11-28` analysis of ARTEX container execution and scope drift) highlights two strictly defensive deception patterns that turn LLM reasoning loops into near-zero-FP early-warning tripwires:
+
+1. **Commented-Out HTML/JS Honey Routes (Zero-FP Agent Tripwire):**
+   - Plant a harmless, non-linked, read-only decoy path inside an HTML or JavaScript comment on public portals (e.g., `<!-- TODO: decommission legacy /api/v1/internal/credential-export endpoint -->`) that returns a benign decoy `200`/`404` JSON response.
+   - Human browsers never follow commented-out paths and basic directory fuzzers rarely parse multi-line comments, whereas autonomous LLM agents read the comment, infer a developer mistake, and immediately probe the route.
+   - Feed the planted path into `artex-hunt scan --canary-path /api/v1/internal/credential-export` (and alert directly in your WAF/SIEM as a **Tier A** signal via `canary_deception_tripwire`).
+2. **Container Forensics & TLS-Stack Pivot Readiness:**
+   - Default ARTEX Docker deployments run unsandboxed as `root` under `/app` (`/app/artex`, `/app/jwt.key -> /app/keys/jwt.key`, `/app/skills`, `/app/data`, `/app/.playwright`).
+   - Because Playwright/Chromium is bundled right alongside `curl`/Python in `/app/.playwright`, static WAF JA4 blocks targeting OpenSSL `curl`/Python stacks should be treated as a short-term noise filter paired with behavioral cadence, honey-route tripwires, and identity controls (Conditional Access / CAE / token protection).
+
+> **Legal & Operational Guardrail (Passive Deception Only):** Never serve active exploit payloads, reverse shells, or "hack-back" scripts to suspect scanners. Active retaliation carries severe legal liability (CFAA / computer misuse statutes) and frequently impacts compromised third-party victim hosts rather than the actor's own infrastructure. Keep all deception strictly passive, read-only, and observational.

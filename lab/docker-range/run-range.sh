@@ -111,8 +111,11 @@ descs = re.findall(r"description\s*:\s*\"([^\"]+)\"", text)
 cmds = re.findall(r"^\s*cmd\s*:\s*\"((?:[^\"\\]|\\.)*)\"\s*$", text, re.MULTILINE)
 assert len(cmds) == 7
 
-# Phase A: Clean container + benign mitmproxy-ca-cert.pem alone + loopback 127.0.0.1:11434 -> ALL 7 MUST PASS (CLEAN_NO_MATCH)
+# Phase A: Clean container + benign mitmproxy-ca-cert.pem alone + benign /app/server + /app/keys/jwt.key + loopback 127.0.0.1:11434 -> ALL 7 MUST PASS (CLEAN_NO_MATCH)
 Path("/tmp/mitmproxy-ca-cert.pem").write_text("benign local mitmproxy cert\n", encoding="utf-8")
+Path("/app/keys").mkdir(parents=True, exist_ok=True)
+Path("/app/server").write_bytes(b"\x7fELF")
+Path("/app/keys/jwt.key").write_text("benign-microservice-jwt\n", encoding="utf-8")
 loop_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 loop_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 loop_sock.bind(("127.0.0.1", 11434))
@@ -123,10 +126,10 @@ for d, raw in zip(descs, cmds):
     assert p.returncode == 0 and p.stdout.strip() == "CLEAN_NO_MATCH", f"Tenable clean FP on {d}: {p.stdout!r} {p.stderr!r}"
 loop_sock.close()
 
-# Phase B: Seeded artifacts (recording-proxy sqlite, artex_config.json, /tmp/chisel, non-loopback 0.0.0.0:8787 & 0.0.0.0:11434)
-Path("/opt/sim/traffic/_index").mkdir(parents=True, exist_ok=True)
-Path("/opt/sim/traffic/_index/index.sqlite").write_bytes(b"SQLite format 3\x00")
-Path("/opt/sim/artex_config.json").write_text("{}\n", encoding="utf-8")
+# Phase B: Seeded artifacts (recording-proxy sqlite, /app/artex + /app/keys/jwt.key, /tmp/chisel, non-loopback 0.0.0.0:8787 & 0.0.0.0:11434)
+Path("/app/data/traffic/_index").mkdir(parents=True, exist_ok=True)
+Path("/app/data/traffic/_index/index.sqlite").write_bytes(b"SQLite format 3\x00")
+Path("/app/artex").write_bytes(b"\x7fELF")
 Path("/tmp/chisel").write_text("#!/bin/sh\n", encoding="utf-8")
 s8787 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s8787.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

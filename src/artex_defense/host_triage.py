@@ -412,8 +412,13 @@ def check_filesystem_artifacts(
                             path_or_pid=full_norm,
                         )
                     )
-                elif fname_low == "jwt.key" and any(
-                    tok in full_norm.lower() for tok in ("artex", "scopeweaver", "antifox", "pojun", "forang")
+                elif fname_low == "jwt.key" and (
+                    any(
+                        tok in f"{root.name}/{full_path.relative_to(root)}".replace("\\", "/").lower()
+                        for tok in ("artex", "scopeweaver", "antifox", "pojun", "forang")
+                    )
+                    or (cur / "artex").is_file()
+                    or (cur.name == "keys" and (cur.parent / "artex").is_file())
                 ):
                     findings.append(
                         TriageFinding(
@@ -591,7 +596,7 @@ def check_systemd_persistence(fs_root: Path) -> list[TriageFinding]:
 def _default_live_scan_specs(max_depth: int) -> list[tuple[Path, int]]:
     """Return bounded high-yield live Linux scan roots with tighter depth on /root and /home."""
     specs: list[tuple[Path, int]] = []
-    for path in (Path("/opt"), Path("/srv"), Path("/var/lib"), Path("/tmp")):
+    for path in (Path("/app"), Path("/opt"), Path("/srv"), Path("/var/lib"), Path("/tmp")):
         if path.exists():
             specs.append((path, max_depth))
     home_depth = min(max_depth, 4)

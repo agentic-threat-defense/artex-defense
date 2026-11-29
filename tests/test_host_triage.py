@@ -296,3 +296,24 @@ def test_host_triage_systemd_persistence_catches_reverse_ssh_and_volatile_stagin
         "socksnode.service": "critical",
         "wildcard-ssh-r.service": "high",
     }
+
+
+def test_host_triage_artex_app_container_layout_tp_and_benign_microservice_tn(tmp_path: Path) -> None:
+    """TP: /app/artex + /app/keys/jwt.key container layout; TN: benign /app/server + /app/keys/jwt.key."""
+    from artex_defense.host_triage import check_filesystem_artifacts
+
+    # Benign microservice with /app/keys/jwt.key (NO sibling artex binary) -> 0 hits
+    benign_root = tmp_path / "benign_app"
+    (benign_root / "app" / "keys").mkdir(parents=True)
+    (benign_root / "app" / "server").write_bytes(b"\x7fELF")
+    (benign_root / "app" / "keys" / "jwt.key").write_text("benign-key\n", encoding="utf-8")
+    assert check_filesystem_artifacts([benign_root / "app"]) == []
+
+    # Real ARTEX Docker container layout: /app/artex + /app/keys/jwt.key + /app/jwt.key symlink
+    artex_root = tmp_path / "artex_app"
+    (artex_root / "app" / "keys").mkdir(parents=True)
+    (artex_root / "app" / "artex").write_bytes(b"\x7fELF")
+    (artex_root / "app" / "keys" / "jwt.key").write_text("artex-jwt-key\n", encoding="utf-8")
+    (artex_root / "app" / "jwt.key").symlink_to(artex_root / "app" / "keys" / "jwt.key")
+    hits = check_filesystem_artifacts([artex_root / "app"])
+    assert any("jwt.key" in h.evidence for h in hits)
