@@ -349,3 +349,102 @@ def test_wildcard_ip_dns_ssrf_and_post_probe_oob_with_dev_fp_guards(tmp_path: Pa
     )
     proxy_cands = scan_telemetry_file(proxy_ssrf)
     assert proxy_cands and any("web_ssrf_or_upload_webshell" in c.reasons for c in proxy_cands)
+
+
+def test_baarai_quiet_profile_jitter_429_backoff_and_benign_rate_limit_tn(tmp_path: Path) -> None:
+    """Zero-IOC BaaRai/ARTEX `quiet` profile (<=2 req/s, jitter, 429/503 backoff, spoofed Chrome UA) TP vs benign 429 TN."""
+    import json
+    # 1. TP A: Slow jittered quiet profile + 429/503 backoff + spoofed Chrome UA from Go net/http (zero static IOCs)
+    #    Defeats burst/low-jitter timers, but MUST still be caught by browser_ua_stack_impersonation + spec/error pivot.
+    go_ja4 = "t13d1311h2_f57a46bbacb6_e7c285222651"
+    go_ja4h = "ge11nn030000_cd680697de12_000000000000_000000000000"
+    spoof_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    quiet_steps = [
+        (0.0, "GET", "/openapi.json", 200),
+        (1.4, "POST", "/api/v1/records", 422),
+        (2.3, "POST", "/api/v1/records", 429),   # rate-limited -> quiet profile backs off
+        (7.9, "POST", "/api/v1/records", 503),   # transient 503 -> backs off again
+        (14.6, "POST", "/api/v1/records", 200),  # mutated payload succeeds
+        (16.1, "GET", "/api/v1/records", 200),   # immediate read-back verification
+    ]
+    quiet_path = tmp_path / "baarai_quiet_go.jsonl"
+    quiet_events = [
+        {
+            "timestamp": f"2026-11-30T15:00:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.74",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": spoof_ua,
+            "ja4": go_ja4,
+            "ja4h": go_ja4h,
+            "status_code": code,
+        }
+        for sec, method, path, code in quiet_steps
+    ]
+    quiet_path.write_text("\n".join(json.dumps(e) for e in quiet_events) + "\n", encoding="utf-8")
+    quiet_cands = scan_telemetry_file(quiet_path)
+    assert quiet_cands, "Expected BaaRai quiet-profile spoofed-UA run to be detected despite jitter & 429 backoff"
+    quiet_reasons = {r for c in quiet_cands for r in c.reasons}
+    assert "browser_ua_stack_impersonation" in quiet_reasons
+    assert any(r in quiet_reasons for r in ("spec_driven_api_targeting", "write_then_readback_verification"))
+    assert max(c.risk_score for c in quiet_cands) >= 70
+
+    # 2. TP B: Quiet-paced authentic Chromium/Playwright stack (NO JA4/JA4H mismatch, zero static IOCs)
+    #    tripping a planted passive HTML-comment honey-route (--canary-path).
+    chrome_ja4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
+    chrome_ja4h = "ge11cr09enus_5e81b34521f1_000000000000_000000000000"
+    pw_steps = [
+        (0.0, "GET", "/", 200),
+        (3.8, "GET", "/api/v1/status", 429),
+        (11.4, "GET", "/api/v1/internal/credential-export", 404),
+    ]
+    pw_path = tmp_path / "baarai_quiet_playwright_canary.jsonl"
+    pw_events = [
+        {
+            "timestamp": f"2026-11-30T15:05:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.75",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": spoof_ua,
+            "ja4": chrome_ja4,
+            "ja4h": chrome_ja4h,
+            "status_code": code,
+        }
+        for sec, method, path, code in pw_steps
+    ]
+    pw_path.write_text("\n".join(json.dumps(e) for e in pw_events) + "\n", encoding="utf-8")
+    pw_cands = scan_telemetry_file(pw_path, canary_paths={"/api/v1/internal/credential-export"})
+    assert pw_cands and any("canary_deception_tripwire" in c.reasons for c in pw_cands)
+
+    # 3. TN: Authentic human Chrome user hitting 429 rate limits and backing off cleanly -> 0 alerts
+    benign_steps = [
+        (0.0, "GET", "/dashboard", 200),
+        (2.1, "GET", "/api/v1/reports", 429),
+        (8.7, "GET", "/api/v1/reports", 200),
+        (15.3, "GET", "/api/v1/notifications", 200),
+    ]
+    benign_path = tmp_path / "benign_chrome_429_backoff.jsonl"
+    benign_events = [
+        {
+            "timestamp": f"2026-11-30T15:10:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.44",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": spoof_ua,
+            "ja4": chrome_ja4,
+            "ja4h": chrome_ja4h,
+            "status_code": code,
+        }
+        for sec, method, path, code in benign_steps
+    ]
+    benign_path.write_text("\n".join(json.dumps(e) for e in benign_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(benign_path, canary_paths={"/api/v1/internal/credential-export"}) == []
