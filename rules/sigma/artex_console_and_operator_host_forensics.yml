@@ -10,7 +10,7 @@ references:
   - https://github.com/jiwoochris/artex-global/blob/main/docs/defense-en.md
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
-modified: 2026-11-25
+modified: 2026-11-30
 tags:
   - attack.command_and_control
   - attack.collection
@@ -46,6 +46,7 @@ detection:
   selection_selfupdate_ua:
     cs-user-agent|contains:
       - 'artex-selfupdate'
+      - 'artex-update-check'
   condition: selection_console_routes or selection_console_routes_exact or selection_selfupdate_ua
 falsepositives:
   - Authorized red-team infrastructure validation.

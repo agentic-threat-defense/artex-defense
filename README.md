@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml)
 
-Offline detection engineering, log triage, and hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active forks (AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive tools (CyberStrikeAI, HexStrike, PentAGI, Cairn, Strix, DeepSeek Harness, Hermes Agent).
+Offline detection engineering, log triage, and hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive tools (CyberStrikeAI, HexStrike, PentAGI, Cairn, Strix, DeepSeek Harness, Hermes Agent).
 
 Static strings from early advisories (`ArtexProbe`, realm headers, canary paths) are useful for retrohunting and passive infrastructure pivoting, but forks strip them within days. This repository pairs static retrohunt indicators with **Zero-IOC behavioral detections**—timing cadence, error-handling calibration, TLS/JA4 stack whiplash and recording-proxy TLS collapse, sub-3-hour kill-chain compression, and 30-day dormant-gap correlation—scored via Risk-Based Alerting (`risk_score` 0–100).
 

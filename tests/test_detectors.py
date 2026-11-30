@@ -271,3 +271,22 @@ def test_divd_project_fazant_canary_and_account_markers_tp_and_tn(tmp_path: Path
         encoding="utf-8",
     )
     assert scan_telemetry_file(tn_log) == []
+
+
+def test_baarai_artex_update_check_user_agent_tp_and_tn(tmp_path: Path) -> None:
+    """BaaRai/ARTEX: detect artex-update-check User-Agent with 0 FP on normal update checkers."""
+    tp_log = tmp_path / "baarai_ua_tp.jsonl"
+    tp_log.write_text(
+        '{"timestamp": "2026-11-30T15:00:00Z", "source_host": "10.20.0.15", "dest_host": "api.github.com", "actor": "svc", "event_type": "http", "http_method": "GET", "http_path": "/releases/latest", "user_agent": "artex-update-check", "status_code": 200}\n',
+        encoding="utf-8",
+    )
+    tp = scan_telemetry_file(tp_log)
+    assert tp and any("agentic_user_agent_burst" in c.reasons for c in tp)
+    assert any("artex-update-check" in ind.lower() for c in tp for ind in c.matched_indicators)
+
+    tn_log = tmp_path / "baarai_ua_tn.jsonl"
+    tn_log.write_text(
+        '{"timestamp": "2026-11-30T15:05:00Z", "source_host": "10.20.0.16", "dest_host": "api.github.com", "actor": "svc", "event_type": "http", "http_method": "GET", "http_path": "/repos/org/app/releases/latest", "user_agent": "app-update-check/1.0", "status_code": 200}\n',
+        encoding="utf-8",
+    )
+    assert scan_telemetry_file(tn_log) == []

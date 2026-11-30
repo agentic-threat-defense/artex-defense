@@ -42,7 +42,7 @@ CA_ENV_KEYS: frozenset[str] = frozenset(
 
 CMDLINE_ARTIFACT_RE = re.compile(
     r"((?:^|[/\\\s\"'])artex(?:[-_](?:server|worker|cli|pro|mx|agent|enrich|readonly|audit|pentest|verify|spawn)|(?=$|[\s\"']))|"
-    r"scopeweaver|antifox|pojun|forang|sco-fix2|usestrix/strix-sandbox|"
+    r"scopeweaver|antifox|pojun|forang|sco-fix2|usestrix/strix-sandbox|baarai/artex|"
     r"tomicdd/artex|congdonglinux/artex|mitmproxy-ca-cert\.pem|graphics-hook-filter64\.dll|"
     r"artex_config\.json|artex\.yaml)",
     re.IGNORECASE,
@@ -79,7 +79,7 @@ EXACT_ARTIFACT_FILENAMES: dict[str, tuple[str, str]] = {
 
 LOG_FORENSIC_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("artex_guard_framing", "critical", re.compile(r"【ARTEX 平台管控·非目标防御】")),
-    ("artex_selfupdate_ua", "high", re.compile(r"\bartex-selfupdate\b", re.IGNORECASE)),
+    ("artex_selfupdate_ua", "high", re.compile(r"\b(?:artex-selfupdate|artex-update-check)\b", re.IGNORECASE)),
     ("artex_session_cookie", "high", re.compile(r"\bartex_token=", re.IGNORECASE)),
     ("artex_probe_marker", "high", re.compile(r"\b(ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|artex_control_marker)\b")),
 ]

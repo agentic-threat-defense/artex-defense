@@ -43,7 +43,7 @@
   info          : "Inspects running process command lines for ARTEX/AOF binaries, self-update workers, or ARTEX recording-proxy CA injection. Excludes the audit shell process itself."
   solution      : "Inspect the matched PID, parent lineage, network sockets, and /proc/<pid>/environ. Isolate compromised hosts before killing attacker processes if volatile memory capture is required."
   reference     : "800-53|SI-4,CSF|DE.AE-2,MITRE|T1059"
-  cmd           : "hits=$(ps -eo pid=,args= 2>/dev/null | awk '!/CLEAN_NO_MATCH/ && tolower($0) ~ /artex-selfupdate|artex-worker|artex-enrich|scopeweaver|cyberstrikeai|xcai-effort-shim\\.py|traffic\\/_index\\/index\\.sqlite|tomicdd\\/artex|congdonglinux\\/artex/ {print}' | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
+  cmd           : "hits=$(ps -eo pid=,args= 2>/dev/null | awk '!/CLEAN_NO_MATCH/ && tolower($0) ~ /artex-selfupdate|artex-update-check|artex-worker|artex-enrich|scopeweaver|cyberstrikeai|xcai-effort-shim\\.py|traffic\\/_index\\/index\\.sqlite|baarai\\/artex|tomicdd\\/artex|congdonglinux\\/artex/ {print}' | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
   expect        : "^CLEAN_NO_MATCH$"
   timeout       : "60"
   dont_echo_cmd : YES
@@ -56,7 +56,7 @@
   info          : "Checks local Docker engine (when installed) for known trojanized community ARTEX images (tomicdd/artex, congdonglinux/artex) or ARTEX/CyberStrikeAI/PentAGI/RedAmon containers."
   solution      : "Stop and preserve any unauthorized container for forensic inspection, rotate exposed host/cloud credentials, and remove untrusted images."
   reference     : "800-53|CM-7,CSF|DE.CM-7,MITRE|T1610"
-  cmd           : "if ! command -v docker >/dev/null 2>&1; then echo CLEAN_NO_MATCH; else hits=$( { docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null; docker ps -a --format '{{.Image}} {{.Names}}' 2>/dev/null; } | grep -Ei 'tomicdd/artex|congdonglinux/artex|artex-console|cyberstrikeai|scopeweaver|pentagi|redamon' | head -n 20 ); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi; fi"
+  cmd           : "if ! command -v docker >/dev/null 2>&1; then echo CLEAN_NO_MATCH; else hits=$( { docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null; docker ps -a --format '{{.Image}} {{.Names}}' 2>/dev/null; } | grep -Ei 'baarai/artex|tomicdd/artex|congdonglinux/artex|artex-console|cyberstrikeai|scopeweaver|pentagi|redamon' | head -n 20 ); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi; fi"
   expect        : "^CLEAN_NO_MATCH$"
   timeout       : "60"
   dont_echo_cmd : YES

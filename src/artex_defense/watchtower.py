@@ -108,6 +108,7 @@ DEFAULT_FEEDS: tuple[FeedSpec, ...] = (
     FeedSpec("theori-io/aipt-detections [Releases]", "https://github.com/theori-io/aipt-detections/releases.atom", True, "release"),
     FeedSpec("Athar-HQ/Athar [Releases]", "https://github.com/Athar-HQ/Athar/releases.atom", True, "release"),
     FeedSpec("jiwoochris/artex-global [Releases]", "https://github.com/jiwoochris/artex-global/releases.atom", True, "release"),
+    FeedSpec("BaaRai/ARTEX [Releases]", "https://github.com/BaaRai/ARTEX/releases.atom", True, "release"),
     FeedSpec("ja1sh/artex-defense [Releases]", "https://github.com/ja1sh/artex-defense/releases.atom", True, "release"),
     FeedSpec("logsexe/artex-detection-as-code [Releases]", "https://github.com/logsexe/artex-detection-as-code/releases.atom", True, "release"),
     FeedSpec("kh20134/artex-defense-kit [Releases]", "https://github.com/kh20134/artex-defense-kit/releases.atom", True, "release"),
@@ -153,7 +154,7 @@ DEFAULT_FEEDS: tuple[FeedSpec, ...] = (
 )
 
 WATCHTOWER_RELEVANCE_RE = re.compile(
-    r"(\bartex\b|artex\s*pro|autumn-27|\bantifox\b|\bscopeweaver\b|\bpojun\b|\bforang\b|guanlan\s*sec|"
+    r"(\bartex\b|artex\s*pro|autumn-27|baarai/artex|artex-update-check|\bantifox\b|\bscopeweaver\b|\bpojun\b|\bforang\b|guanlan\s*sec|"
     r"\bbloodalchemy\b|\bdarksword\b|\bbabidighost\b|norma/|artexprobe|artex-probe|zzz[-_]nonexistent|"
     r"\bhexstrike\b|\bcyberstrikeai\b|\bredagents\b|\bpentagi\b|\bcairn\b|\bredamon\b|\bautocve\b|\bdeepaudit\b|"
     r"\bxalgorix\b|\bpentestcode\b|\bluan1aoagent\b|鸾鸟渗透智能体|"

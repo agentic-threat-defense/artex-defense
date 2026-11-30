@@ -382,3 +382,27 @@ def test_host_triage_strix_run_dir_and_sandbox_cmdline_tp_and_tn(tmp_path: Path)
     (atk_proc / "4242" / "environ").write_bytes(b"PATH=/usr/bin\x00")
     proc_hits = check_proc_proxy_ca_injection(atk_proc)
     assert len(proc_hits) == 1 and "usestrix/strix-sandbox" in proc_hits[0].evidence
+
+
+def test_host_triage_baarai_artex_ghcr_and_update_check_tp_and_tn(tmp_path: Path) -> None:
+    """BaaRai/ARTEX: detect ghcr.io/baarai/artex cmdline & artex-update-check log marker with 0 FP on doc viewers."""
+    from artex_defense.host_triage import check_filesystem_artifacts, check_proc_proxy_ca_injection
+
+    clean_proc = tmp_path / "clean_proc"
+    (clean_proc / "1002").mkdir(parents=True)
+    (clean_proc / "1002" / "cmdline").write_bytes(b"grep\x00baarai/artex\x00notes.md\x00")
+    (clean_proc / "1002" / "environ").write_bytes(b"PATH=/usr/bin\x00")
+    assert check_proc_proxy_ca_injection(clean_proc) == []
+
+    atk_proc = tmp_path / "atk_proc"
+    (atk_proc / "5150").mkdir(parents=True)
+    (atk_proc / "5150" / "cmdline").write_bytes(b"docker\x00pull\x00ghcr.io/baarai/artex:latest\x00")
+    (atk_proc / "5150" / "environ").write_bytes(b"PATH=/usr/bin\x00")
+    proc_hits = check_proc_proxy_ca_injection(atk_proc)
+    assert len(proc_hits) == 1 and "baarai/artex" in proc_hits[0].evidence
+
+    log_dir = tmp_path / "proxy_logs"
+    log_dir.mkdir()
+    (log_dir / "egress.log").write_text('GET /releases/latest UA="artex-update-check"\n', encoding="utf-8")
+    fs_hits = check_filesystem_artifacts([log_dir])
+    assert any("artex-update-check" in h.evidence for h in fs_hits)

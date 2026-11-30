@@ -78,6 +78,8 @@ def test_validate_feed_url_enforces_https_and_strict_allowlist() -> None:
     feed_urls = {spec.url for spec in DEFAULT_FEEDS}
     assert "https://github.com/Athar-HQ/Athar/commits/main.atom" in feed_urls
     assert "https://github.com/Athar-HQ/Athar/releases.atom" in feed_urls
+    assert "https://github.com/BaaRai/ARTEX/releases.atom" in feed_urls
+    assert WATCHTOWER_RELEVANCE_RE.search("BaaRai/ARTEX v0.7.0 adds artex-update-check User-Agent")
     assert WATCHTOWER_RELEVANCE_RE.search("Add AutoCVE and DeepAudit service fingerprint rules")
     assert WATCHTOWER_RELEVANCE_RE.search("GOOGTEX 자율 침투 테스트 콘솔 rebrand observed")
     assert WATCHTOWER_RELEVANCE_RE.search("Pearl Sleet and Onyx Sleet adopt autonomous offensive tooling")

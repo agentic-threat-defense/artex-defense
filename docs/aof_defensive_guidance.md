@@ -40,7 +40,7 @@
 * **Cross-IP Monotonic Intent-ID Correlation:**
   * Track monotonic `i<3-6 digits>` tokens across *different* source IPs hitting the same target host/app within a 15-minute window (catches proxy-pool rotation when tokens appear in probe/canary/error paths; exclude static product/catalog IDs).
 * **Explicit Framework User-Agents & Exposed Operator Consoles (Low-FP Enrichment/Alert):**
-  * Monitor inbound/outbound HTTP `User-Agent` for ARTEX/fork strings (`norma/`, `artex-enrich/`, `Rex_Enrich`, `artex-readonly/`, `ARTEX-worker/`, `artex-selfupdate`, `ArtexProbe`, `strix/`, `hermes-agent/`, and self-proclaimed `"authorized-security-research"` / `"authorized-exposure-audit"` strings).
+  * Monitor inbound/outbound HTTP `User-Agent` for ARTEX/fork strings (`norma/`, `artex-enrich/`, `Rex_Enrich`, `artex-readonly/`, `ARTEX-worker/`, `artex-selfupdate`, `artex-update-check` [`BaaRai/ARTEX`], `ArtexProbe`, `strix/`, `hermes-agent/`, and self-proclaimed `"authorized-security-research"` / `"authorized-exposure-audit"` strings).
   * Monitor internal/egress networks for unauthorized operator consoles (`:8787`, `:8788`, `:18800`, `:5001–5003`, `:8081`, `:8443`, `:8888`) and `/api/health` returning `"service":"artex"` or localized HTML `<title>` headers (EN/CN/KR/PT-BR/RU) — see [enterprise_intel_hunt_queries.md](../rules/intel_hunting/enterprise_intel_hunt_queries.md).
 * **JA4 / JA4H Behavioral Fingerprinting (Enrichment & Correlation — Do NOT Block Standalone):**
   * **Browser-UA Impersonation (High Signal):** Flag requests claiming `Chrome/`, `Firefox/`, or `Edg/` (excluding `HeadlessChrome`, `Playwright`, `Selenium`, webviews `; wv)`, and health probes) paired with a non-browser `JA4` (`>=26` ciphers such as Linux OpenSSL 3.0 `31`-cipher `e8f1e7e78f70`, missing ALPN `00`, or TLS 1.2 fallback) **or** a stripped CLI `JA4H` (`<=05` headers + `lang=0000`).
@@ -68,7 +68,7 @@
   * **Rapid On-Box Script / Compiler Churn:** Alert on high-volume ephemeral script creation/execution (`python3`, `ruby`, `bash`, `gcc`/`go build`) inside `/tmp`, `/var/tmp`, or `/dev/shm`.
   * **Suspicious Systemd & Tunnel Persistence:** Alert on custom `systemd` units invoking `/tmp`/`/var/tmp`/`/dev/shm` binaries, `ssh -R` / `RemoteForward`, `chisel`, or `ligolo-agent`.
 * **Hijacked Transit / Operator-Host Triage (Shadow AOF & Compromised Cloud VMs):**
-  * Flag ARTEX / fork host artifacts: `/app/artex` + `/app/keys/jwt.key`, `traffic/_index/index.sqlite`, `/tasks/<id>/i<id>/cmd-output/`, `mitmproxy-ca-cert.pem` with injected `HTTP_PROXY=*:8788` + `SSL_CERT_FILE`/`NODE_EXTRA_CA_CERTS`.
+  * Flag ARTEX / fork host artifacts: `/app/artex` + `/app/keys/jwt.key`, `ghcr.io/baarai/artex` (`BaaRai/ARTEX` community continuation image), `traffic/_index/index.sqlite`, `/tasks/<id>/i<id>/cmd-output/`, `mitmproxy-ca-cert.pem` with injected `HTTP_PROXY=*:8788` + `SSL_CERT_FILE`/`NODE_EXTRA_CA_CERTS`.
   * Flag Strix operator/transit artifacts: `strix_runs/<run>/{events.jsonl,run.json}` and `ghcr.io/usestrix/strix-sandbox` container pulls/executions.
   * Flag EDR/sensor enumeration bursts (rapid sequential checks for CrowdStrike, MDE, SentinelOne, Carbon Black, Sysmon services/processes from a web or app parent).
 
