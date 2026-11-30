@@ -2,23 +2,24 @@
 
 ## Completed Capabilities
 - **Multi-Surface Deterministic Engine & RBA Scoring (`src/artex_defense/detectors.py`):**
-  - Edge appliances (Cisco ASA/FTD, Citrix NetScaler, PAN-OS, F5 BIG-IP), Web/API/WAF, Identity Providers (Okta System Log, Microsoft Entra ID, Duo Security, PingFederate, and Google Workspace), Cloud IAM (AWS & Azure), Endpoints (Windows & Linux), and Network/Encrypted Biflows (Zeek, Suricata, CERT NetSA YAF / `super_mediator` RFC 5103 IPFIX).
-  - Risk-Based Alerting (`risk_score` 0–100; `alert` / `hunt` / `info` tiers) + IP/CIDR authorized scanner allowlisting (`--scanner-ip`).
+  - Edge appliances (Cisco ASA/FTD, Citrix NetScaler, PAN-OS, F5 BIG-IP), Web/API/WAF, Identity Providers (Okta System Log, Microsoft Entra ID, Duo Security, PingFederate, and Google Workspace), Cloud IAM (AWS, Azure, & GCP), Endpoints (Windows & Linux), and Network/Encrypted Biflows (Zeek, Suricata, CERT NetSA YAF / `super_mediator` RFC 5103 IPFIX).
+  - Risk-Based Alerting (`risk_score` 0–100; `alert` / `hunt` / `info` tiers) + IP/CIDR authorized scanner allowlisting (`--scanner-ip`) and operator-configurable passive honey-route/token canaries (`--canary-path` / `--canary-token`).
 - **Zero-IOC / Post-IOC Behavioral Detections:**
-  - Compaction-resilient encrypted TLS 1.3 sawtooth growing-context LLM proxy detection (`llm_sawtooth_context_flow`).
-  - Forced error-handling & random-slug 404 calibration (`web_error_handling_calibration`).
-  - NAT-safe `JA4`/`JA4H` client-stack whiplash (`ja4_client_stack_whiplash`) paired with single-JA4 recording-proxy TLS collapse (`ja4_proxy_collapse_multi_ua`).
-  - Shell-wrapper-stripped redundant multi-worker recon (`multi_worker_redundant_recon`), LLM CLI context-budget idioms (`llm_cli_context_idioms`), touch-and-bail EDR evasion (`touch_and_bail_edr_evasion`), distributed proxy-pool probing (`distributed_proxy_pool_probe`), native AWS CloudTrail CyberStrikeAI/AntiFox detections, and bipartite entity-linked short & rolling 30-day kill-chain correlation.
-- **Automated Multi-Backend Sigma Compilation (`artex-hunt sigma-compile`):**
-  - 20 Sigma rules validated with 0 schema errors and compiled across 8 SIEM/XDR target packs (full-pack Elastic ES|QL & Lucene, generic Microsoft KQL, CrowdStrike LogScale CQL, Splunk SPL; plus endpoint-scoped MDE XDR, Sentinel ASIM, and SentinelOne S1QL).
+  - Compaction-resilient encrypted TLS 1.3 sawtooth growing-context LLM proxy detection (`llm_sawtooth_context_flow`) and cross-channel `TLS_IN -> Action -> TLS_OUT` causal coupling (`causal_tls_action_loop`).
+  - Forced error-handling & random-slug 404 calibration (`web_error_handling_calibration`), Zero-IOC `500/502` heap-grooming crash loops (`web_memory_corruption_crash_loop`), and cross-IP monotonic `iNNNN` Intent-ID pacing (`leaked_intent_id_sequence`).
+  - NAT-safe `JA4`/`JA4H` client-stack whiplash (`ja4_client_stack_whiplash`), time-independent browser-UA stack impersonation (`browser_ua_stack_impersonation`), and single-JA4 recording-proxy TLS collapse (`ja4_proxy_collapse_multi_ua`).
+  - Shell-wrapper-stripped redundant multi-worker recon (`multi_worker_redundant_recon`), LLM CLI context-budget idioms (`llm_cli_context_idioms`), touch-and-bail EDR evasion (`touch_and_bail_edr_evasion`), distributed proxy-pool probing (`distributed_proxy_pool_probe`), native AWS CloudTrail / GCP Cloud Audit / Entra SP detections, and bipartite entity-linked short & rolling 30-day kill-chain correlation.
+- **Automated Multi-Backend Sigma, Network, YARA & Tenable Rule Packs:**
+  - **21 Sigma rules** validated with 0 schema errors and compiled via `artex-hunt sigma-compile` across 8 SIEM/XDR target packs (full-pack Elastic ES|QL & Lucene, generic Microsoft KQL, CrowdStrike LogScale CQL, Splunk SPL; plus 7-rule Windows-endpoint MDE XDR, Sentinel ASIM, and SentinelOne S1QL).
+  - **27 Suricata SIDs** (`9100001`–`9100027`), **7 Zeek notice types**, **3 YARA rules**, and **Tenable One `.audit`** packs (`8` Linux checks `ARTEX-LNX-01..08` + `6` Windows checks `ARTEX-WIN-01..06`).
 - **Defense-in-Depth Quarantine & Real-Sensor Validation Tooling:**
   - Offline `--network=none --read-only --cap-drop=ALL` Docker wrappers (`scripts/sandbox-scan.sh`, `scripts/sandbox-analyze-tasks.sh`).
-  - Read-only operator/relay host forensic triage (`artex-hunt host-triage`).
-  - Non-routed isolated Docker Purple-Team range (`lab/docker-range/`, validated live against real Suricata 7, Zeek LTS, YARA, and Nginx) and reproducible host-only isolated KVM/QEMU sensor + target lab (`lab/kvm/`, validated live against real Linux kernel `auditd` and Zeek).
+  - Read-only operator/transit & on-victim host forensic triage (`artex-hunt host-triage`, covering `/app` ARTEX containers, DIVD-2026-00014 volatile SUID binaries & webroot pull-C2 loops, and Strix `strix_runs/` / `usestrix/strix-sandbox` artifacts).
+  - Non-routed isolated Docker Purple-Team range (`lab/docker-range/`, validated live against real Suricata 7, Zeek LTS, YARA, Tenable Linux `.audit` container sim, and Nginx) and reproducible host-only isolated KVM/QEMU sensor + target lab (`lab/kvm/`, validated live against real Linux kernel `auditd` and Zeek).
 - **Scheduled Defensive Threat-Intel Watchtower (`artex-hunt watchtower` + `scripts/systemd/`):**
-  - 54 live-verified allowlisted HTTPS public defensive feeds (international CERTs, cloud/IdP TI, PCAP/NSM archives, defensive repos, and categorized GitHub `releases.atom` tracking), SQLite deduplication (`quarantine/watchtower/state.sqlite`), streaming XML size & prolog DTD guards, optional local Ollama GPU gap analysis, and `systemd` 6-hour user timer templates.
+  - **56 live-verified** allowlisted HTTPS public defensive feeds (international CERTs, cloud/IdP TI, PCAP/NSM archives, defensive repos, and categorized GitHub `releases.atom` tracking), SQLite deduplication (`quarantine/watchtower/state.sqlite`), streaming XML size & prolog DTD guards, optional local Ollama GPU gap analysis, and `systemd` 6-hour user timer templates.
 - **Validation & Adversarial Hardening:**
-  - 78+ automated tests (including adversarial security hardening, native CloudTrail/IdP/IPFIX parsers, rule-pack hygiene linters, and Zero-IOC regressions), 34-dataset synthetic precision/recall harness, three rounds of blind stress testing (`docs/blind_stress_test_log.md`), and real-sensor validation across Suricata 7, Zeek LTS, YARA, Nginx, and Linux kernel `auditd`.
+  - **121 automated tests** (including adversarial security hardening, native CloudTrail/GCP/IdP/IPFIX parsers, rule-pack hygiene linters, and Zero-IOC regressions), **42-dataset** synthetic precision/recall harness (`22` multi-surface scenarios + `20` benign baselines), three rounds of blind stress testing (`docs/blind_stress_test_log.md`), and real-sensor validation across Suricata 7, Zeek LTS, YARA, Tenable `.audit`, Nginx, and Linux kernel `auditd`.
 
 ---
 

@@ -13,7 +13,7 @@ This pack adapts `artex-defense` specifically for **Tenable One** (**Tenable Vul
 
 Both `.audit` files work over **Credentialed SSH / SMB-WinRM Scans** *and* **Tenable Nessus Agents**:
 
-- **Linux:** [artex_aof_linux_triage.audit](artex_aof_linux_triage.audit) (7 bounded, read-only `CMD_EXEC` checks — recording-proxy SQLite index, worker `cmd-output` spills/configs, active AOF processes, trojanized Docker images, `/tmp` & `/dev/shm` tunnel staging, default console ports `8787`/`8788`/`8790`/`8890`/`18899` excluding Zscaler, and non-loopback Ollama/LiteLLM/Open WebUI/Cairn exposure).
+- **Linux:** [artex_aof_linux_triage.audit](artex_aof_linux_triage.audit) (8 bounded, read-only `CMD_EXEC` checks — recording-proxy SQLite index, worker `cmd-output` spills/configs & `/app/artex` + `/app/keys/jwt.key` container layout, active AOF processes, trojanized Docker images, `/tmp` & `/dev/shm` tunnel staging, default console ports `8787`/`8788`/`8790`/`8890`/`18899` excluding Zscaler, non-loopback Ollama/LiteLLM/Open WebUI/Cairn exposure, and `ARTEX-LNX-08` volatile SUID binaries in `/tmp`, `/var/tmp`, and `/dev/shm` per `DIVD-2026-00014`).
 - **Windows:** [artex_aof_windows_triage.audit](artex_aof_windows_triage.audit) (6 scoped, read-only `AUDIT_POWERSHELL` checks — `C:\ProgramData\artx5v`, `BLOODALCHEMY` OBS/Brother sideload DLLs, active AOF/tunnel processes, Services/Scheduled Tasks tunnel persistence, default console ports excluding Zscaler, and non-loopback LLM/MCP exposure).
 
 ### Upload Steps in Tenable One / TVM
@@ -38,15 +38,15 @@ Tenable VM natively accepts custom YARA files in its **Malware Scan** template (
 
 ## 3. Tenable Attack Surface Management (Tenable ASM) — Shadow & Rebranded AOF Console Filters
 
-Use these saved inventory filters in **Tenable ASM** to spot unauthorized or exposed **ARTEX, AntiFox, ScopeWeaver, CyberStrikeAI, PentAGI, Cairn, RedAmon, Strix, AutoCVE, and DeepAudit** consoles across external assets, shadow cloud accounts, and partner/subsidiary ranges (multi-framework pivots cross-referenced with `Athar-HQ/Athar`, DRL 1.1):
+Use these saved inventory filters in **Tenable ASM** to spot unauthorized or exposed **ARTEX, AntiFox, ScopeWeaver, CyberStrikeAI, PentAGI, Cairn, RedAmon, Strix, AutoCVE, DeepAudit, LuaN1aoAgent, PentestCode, Xalgorix, AIDA, BugTraceAI-WEB, Decepticon, Mergen MCP, NyxStrike, and open-kritt** consoles across external assets, shadow cloud accounts, and partner/subsidiary ranges (multi-framework pivots cross-referenced with `Athar-HQ/Athar`, DRL 1.1):
 
 | ASM Hunt Objective | Filter Field(s) | Values / Patterns |
 | :--- | :--- | :--- |
-| **ARTEX & Rebrand Console Titles (CN/KR/EN + Redirect Stub)** | `Page Title` / `HTTP Title` / `HTTP Body` | Contains any of: `自主渗透测试控制台`, `자율 침투 테스트 콘솔`, `Autonomous Penetration Testing Console`, `Agent Security Workbench`, `ARTEX MX`, `AntiFox`, `ScopeWeaver`, `CyberStrikeAI`, `PentAGI`, `RedAmon`, `AutoCVE`, `DeepAudit`, or `OPX — 运维控制台` + `LLM 驱动的自主渗透测试系统控制台`, or `<title>artex</title>` + `url=/function/tasks/` |
-| **ARTEX Basic-Auth Protected Consoles** | `HTTP Response Headers` (`WWW-Authenticate`) | Contains `Basic realm="ARTEX"` |
-| **Default AOF Console & Staging Ports** | `Port` | `8787`, `8788`, `8790`, `8890`, `18800`, `18899`, `8081`, `8443`, `5001`, `5002`, `5003`, `8082` (paired with HTTP/TLS service or non-approved ASN/tag) |
+| **ARTEX & Rebrand Console Titles (CN/KR/EN/PT-BR/RU + Redirect Stub)** | `Page Title` / `HTTP Title` / `HTTP Body` | Contains any of: `自主渗透测试控制台`, `자율 침투 테스트 콘솔`, `Autonomous Penetration Testing Console`, `Console de teste de penetração autônomo`, `Консоль автономного пентеста`, `Agent Security Workbench`, `ARTEX MX`, `AntiFox`, `ScopeWeaver`, `CyberStrikeAI`, `PentAGI`, `RedAmon`, `AutoCVE`, `DeepAudit`, `LuaN1aoAgent`, `PentestCode`, `Xalgorix`, `Decepticon`, `NyxStrike`, `BugTraceAI`, or `OPX — 运维控制台` + `LLM 驱动的自主渗透测试系统控制台`, or `<title>artex</title>` + `url=/function/tasks/` |
+| **ARTEX Passive Health Endpoint & Basic-Auth Consoles** | `HTTP Response Headers` / `HTTP Body` | `WWW-Authenticate` contains `Basic realm="ARTEX"`, or `/api/health` JSON body contains `"service":"artex"` |
+| **Default AOF Console & Staging Ports** | `Port` | `8787`, `8788`, `8790`, `8890`, `18800`, `18899`, `8081`, `8443`, `5001`, `5002`, `5003`, `8082`, `4096`, `9137`, `6869`, `31337` (paired with HTTP/TLS service or non-approved ASN/tag) |
 | **Default AOF TLS Certificates & SANs** | `SSL Cert Issuer` / `SSL Cert Subject` / `SAN` | `O=ARTEX`, `CN=CyberStrikeAI`, `CN=PentAGI CA`, `SAN=pentagi.local`, `O=Cairn Platform`, `CN` contains `Cairn auto-generated TLS certificate`, or `SAN` matches `antifox.*.nip.io` |
-| **Favicon & Next.js Build Pivots** | `Favicon Hash` / `HTTP Body` | ARTEX `mmh3: -576220750`; see the full 8-framework `mmh3` + SHA-256 table in [../intel_hunting/enterprise_intel_hunt_queries.md](../intel_hunting/enterprise_intel_hunt_queries.md) |
+| **Favicon & Next.js Build Pivots** | `Favicon Hash` / `HTTP Body` | ARTEX `mmh3: -576220750`; see the full 19-framework `mmh3` + SHA-256 + passive hunt table in [../intel_hunting/enterprise_intel_hunt_queries.md](../intel_hunting/enterprise_intel_hunt_queries.md) |
 | **Open Python `SimpleHTTP` Staging Dirs** | `Page Title` + `HTTP Server Header` | `Page Title = "Directory listing for /"` AND `Server` contains `SimpleHTTP` |
 
 ---

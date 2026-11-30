@@ -47,11 +47,12 @@ If your lab already routes telemetry to a SIEM, XDR, or NSM sensor, you can depl
 
 | Layer | Repository Path | Notes |
 | :--- | :--- | :--- |
-| **SIEM / XDR Query Packs** | [`rules/queries/compiled_sigma/`](../rules/queries/compiled_sigma/) | Precompiled from 20 Sigma YAML rules for **Elastic ES\|QL & Lucene (ECS)**, **Microsoft KQL / Defender XDR / Sentinel ASIM**, **CrowdStrike LogScale (CQL)**, **Splunk SPL**, and **SentinelOne S1QL**. |
+| **SIEM / XDR Query Packs** | [`rules/queries/compiled_sigma/`](../rules/queries/compiled_sigma/) | Precompiled from 21 Sigma YAML rules for **Elastic ES\|QL & Lucene (ECS)**, **Microsoft KQL / Defender XDR / Sentinel ASIM** (7 Windows endpoint rules), **CrowdStrike LogScale (CQL)**, **Splunk SPL**, and **SentinelOne S1QL** (7 Windows endpoint rules). |
 | **Raw Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | Vendor-native field schemas (`eventName`, `requestParameters.*`, `eventType`, `status.errorCode`, `ComputerName`, `cs-host`, `event.code`). Recompile anytime via `artex-hunt sigma-compile`. |
-| **Suricata / Snort Rules** | [`rules/network/artex_edge_and_harness.rules`](../rules/network/artex_edge_and_harness.rules) | Covers Norma/agentic UAs, Unit 42/GreyNoise canary probes, exposed console headers/titles, default ports (`8787`/`8788`/`8790`/`8890`), LLM relay TLS SNI, and webhook OAST domains. |
-| **Zeek Behavioral Script** | [`rules/network/artex_agentic_cadence.zeek`](../rules/network/artex_agentic_cadence.zeek) | Tracks automated HTTP 4xx bursts across distinct non-asset URIs, agentic UAs, confirmed C2 relay SNI/DNS, commercial LLM egress, OAST/webhook domains, and external console port connections on live wire traffic or offline PCAPs (`zeek -r capture.pcap rules/network/artex_agentic_cadence.zeek`). |
-| **YARA Rules** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX / ScopeWeaver / BLOODALCHEMY staging artifacts. |
+| **Suricata / Snort Rules** | [`rules/network/artex_edge_and_harness.rules`](../rules/network/artex_edge_and_harness.rules) | 27 SIDs (`9100001`–`9100027`): Norma/agentic UAs, Unit 42/GreyNoise/DIVD-2026-00014 canary probes, 5-language CN/KR/EN/PT-BR/RU console titles & `/api/health`, adjacent AOFs, default ports (`8787`/`8788`/`8790`/`8890`/`18899`), LLM relay TLS SNI, and webhook OAST domains. |
+| **Zeek Behavioral Script** | [`rules/network/artex_agentic_cadence.zeek`](../rules/network/artex_agentic_cadence.zeek) | 7 notice types tracking automated HTTP 4xx bursts across distinct non-asset URIs, agentic UAs, confirmed C2 relay SNI/DNS, commercial LLM egress, OAST/webhook domains, control-plane/canary URIs, and external console port connections on live wire traffic or offline PCAPs (`zeek -r capture.pcap rules/network/artex_agentic_cadence.zeek`). |
+| **YARA Rules** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX / ScopeWeaver / BLOODALCHEMY and localized/adjacent AOF HTML/binary artifacts. |
+| **Tenable One / Nessus `.audit`** | [`rules/tenable/`](../rules/tenable/) | Bounded read-only host compliance packs (`8` Linux checks `ARTEX-LNX-01..08` incl. `/app` containers & volatile SUID binaries + `6` Windows checks `ARTEX-WIN-01..06`), plus Tenable ASM/Cloud/Identity hunting guidance. |
 
 ---
 
@@ -84,7 +85,7 @@ To get clean signal across both static retrohunt indicators and **Zero-IOC behav
   - Web-server/appliance shell spawning (`web_parent_shell_spawn`), EDR sensor discovery (`edr_sensor_enumeration`), on-box staging compilation, and Chisel/proxychains/NTLM relay pivots
 
 ### D. Cloud Control Plane & Identity Providers (If In-Scope)
-- **Accepted natively:** Unmodified **AWS CloudTrail JSON** (JSONL or S3 `{"Records": [...]}`), **Okta System Log JSON**, **Microsoft Entra ID** (`SigninLogs`, `AADServicePrincipalSignInLogs`, `AuditLogs`), **Duo**, **PingFederate**, **Google Workspace Reports**, and **Cisco ASA/FTD / Citrix NetScaler / PAN-OS / F5 BIG-IP** logs.
+- **Accepted natively:** Unmodified **AWS CloudTrail JSON** (JSONL or S3 `{"Records": [...]}`), **GCP Cloud Audit JSON**, **Okta System Log JSON**, **Microsoft Entra ID** (`SigninLogs`, `AADServicePrincipalSignInLogs`, `AuditLogs`), **Duo**, **PingFederate**, **Google Workspace Reports**, and **Cisco ASA/FTD / Citrix NetScaler / PAN-OS / F5 BIG-IP** logs.
 - **What it exercises:** Sub-2s EC2 `userData` / SSM decryption bursts, external EC2 instance-role replay, multi-identity single-IP pivoting, CloudWatch secret searches, legacy `/api/v1/authn` password spraying, 2FA push fatigue, and Entra SP secret guessing.
 
 ---

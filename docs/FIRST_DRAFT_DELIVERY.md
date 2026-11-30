@@ -1,5 +1,8 @@
 # First-Draft Delivery Package: ARTEX, AntiFox & Autonomous Agentic Threat Detection Framework
 
+> [!NOTE]
+> **Historical Point-in-Time Snapshot (`2026-11-21`):** Preserved for delivery provenance. For current counts (`121` tests, `42` eval datasets, `21` Sigma rules, `27` Suricata SIDs, `8` Linux / `6` Windows Tenable `.audit` checks) and the latest multi-AOF guidance, see [README.md](../README.md), [ROADMAP.md](ROADMAP.md), and [aof_defensive_guidance.md](aof_defensive_guidance.md).
+
 > **Status:** First Draft — Ready for Internal Review and Shadow-Mode SIEM Validation *(further testing, schema alignment, and threshold tuning will be required for live or custom production environments)*
 > **Classification / Provenance:** 100% Clean-Room Open-Source & Public Threat Intelligence (zero proprietary or internal data; zero unverified indicators)
 > **Date:** 2026-11-21
