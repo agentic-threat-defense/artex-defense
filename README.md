@@ -15,6 +15,7 @@ Static strings from early advisories (`ArtexProbe`, realm headers, canary paths)
 
 ## Start Where You Need
 
+- **CISOs, SOC Leads & Defenders:** Executive & technical [Agentic Offensive Frameworks (AOFs) Defensive Guidance](docs/aof_defensive_guidance.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets.
 - **Detection Engineers:** 21 validated Sigma rules in [rules/sigma/](rules/sigma/), pre-compiled SIEM/XDR packs in [rules/queries/compiled_sigma/](rules/queries/compiled_sigma/) (Elastic ES|QL & Lucene, Microsoft KQL/MDE/Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, SentinelOne S1QL), Zeek/Suricata in [rules/network/](rules/network/), YARA in [rules/yara/](rules/yara/), and Tenable One / Nessus `.audit` + ASM/Cloud/Identity packs in [rules/tenable/](rules/tenable/).
 - **Incident Responders:** Read-only Linux/offline-image operator host triage (`artex-hunt host-triage`) and `--network=none --read-only` Docker log/transcript wrappers ([scripts/sandbox-scan.sh](scripts/sandbox-scan.sh), [scripts/sandbox-analyze-tasks.sh](scripts/sandbox-analyze-tasks.sh)).
 - **Tabletop & Purple Teams:** Follow the [Live-Lab & Purple-Team Evaluation Guide](docs/LAB_EVALUATION_GUIDE.md) to test against an isolated lab range, or run `artex-hunt simulate` / `artex-hunt eval` for 42 self-contained synthetic datasets (22 multi-surface agentic scenarios + 20 benign baselines).
