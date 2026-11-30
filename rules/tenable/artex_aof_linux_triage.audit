@@ -101,4 +101,17 @@
   dont_echo_cmd : YES
 </custom_item>
 
+<custom_item>
+  system        : "Linux"
+  type          : CMD_EXEC
+  description   : "ARTEX-LNX-08: Ensure no SUID-root binaries are staged in volatile temp directories (/tmp, /var/tmp, /dev/shm)"
+  info          : "Detects setuid-root shells or privilege-escalation backdoors staged in world-writable volatile temp paths (e.g., /var/tmp/i95/i95rootsh observed in DIVD-2026-00014 Project Fazant)."
+  solution      : "Immediately inspect and preserve any SUID binary found in /tmp, /var/tmp, or /dev/shm under incident response, remove persistence, and mount temp filesystems with nosuid,noexec where feasible."
+  reference     : "800-53|AC-6,CSF|DE.CM-1,MITRE|T1548.001"
+  cmd           : "hits=$(find /tmp /var/tmp /dev/shm -xdev -maxdepth 4 -type f -perm -4000 2>/dev/null | head -n 20); if [ -z \"$hits\" ]; then echo CLEAN_NO_MATCH; else echo \"$hits\"; fi"
+  expect        : "^CLEAN_NO_MATCH$"
+  timeout       : "60"
+  dont_echo_cmd : YES
+</custom_item>
+
 </check_type>

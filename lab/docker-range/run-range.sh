@@ -109,13 +109,15 @@ from pathlib import Path
 text = Path("/tenable/artex_aof_linux_triage.audit").read_text(encoding="utf-8")
 descs = re.findall(r"description\s*:\s*\"([^\"]+)\"", text)
 cmds = re.findall(r"^\s*cmd\s*:\s*\"((?:[^\"\\]|\\.)*)\"\s*$", text, re.MULTILINE)
-assert len(cmds) == 7
+assert len(cmds) == 8
 
-# Phase A: Clean container + benign mitmproxy-ca-cert.pem alone + benign /app/server + /app/keys/jwt.key + loopback 127.0.0.1:11434 -> ALL 7 MUST PASS (CLEAN_NO_MATCH)
+# Phase A: Clean container + benign mitmproxy-ca-cert.pem alone + benign /app/server + /app/keys/jwt.key + non-SUID /var/tmp/ok.sh + loopback 127.0.0.1:11434 -> ALL 8 MUST PASS (CLEAN_NO_MATCH)
 Path("/tmp/mitmproxy-ca-cert.pem").write_text("benign local mitmproxy cert\n", encoding="utf-8")
 Path("/app/keys").mkdir(parents=True, exist_ok=True)
 Path("/app/server").write_bytes(b"\x7fELF")
 Path("/app/keys/jwt.key").write_text("benign-microservice-jwt\n", encoding="utf-8")
+Path("/var/tmp/ok.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+Path("/var/tmp/ok.sh").chmod(0o755)
 loop_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 loop_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 loop_sock.bind(("127.0.0.1", 11434))
@@ -126,11 +128,14 @@ for d, raw in zip(descs, cmds):
     assert p.returncode == 0 and p.stdout.strip() == "CLEAN_NO_MATCH", f"Tenable clean FP on {d}: {p.stdout!r} {p.stderr!r}"
 loop_sock.close()
 
-# Phase B: Seeded artifacts (recording-proxy sqlite, /app/artex + /app/keys/jwt.key, /tmp/chisel, non-loopback 0.0.0.0:8787 & 0.0.0.0:11434)
+# Phase B: Seeded artifacts (recording-proxy sqlite, /app/artex + /app/keys/jwt.key, /tmp/chisel, SUID /var/tmp/i95/i95rootsh, non-loopback 0.0.0.0:8787 & 0.0.0.0:11434)
 Path("/app/data/traffic/_index").mkdir(parents=True, exist_ok=True)
 Path("/app/data/traffic/_index/index.sqlite").write_bytes(b"SQLite format 3\x00")
 Path("/app/artex").write_bytes(b"\x7fELF")
 Path("/tmp/chisel").write_text("#!/bin/sh\n", encoding="utf-8")
+Path("/var/tmp/i95").mkdir(parents=True, exist_ok=True)
+Path("/var/tmp/i95/i95rootsh").write_bytes(b"\x7fELF")
+Path("/var/tmp/i95/i95rootsh").chmod(0o4755)
 s8787 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s8787.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s8787.bind(("0.0.0.0", 8787))
@@ -144,12 +149,12 @@ try:
         cmd = raw.replace("\\\\", "\\").replace("\\\"", "\"")
         p = subprocess.run(["/bin/sh", "-c", cmd], capture_output=True, text=True, timeout=15)
         assert p.returncode == 0
-        if idx in (1, 2, 5, 6, 7):
+        if idx in (1, 2, 5, 6, 7, 8):
             assert p.stdout.strip() != "CLEAN_NO_MATCH", f"Tenable seeded miss on {d}"
 finally:
     s8787.close()
     s11434.close()
-print("TENABLE_ONE_LINUX_AUDIT_SIM_PASS (7/7 clean 0 FP | 5/5 seeded file+socket checks detected)")
+print("TENABLE_ONE_LINUX_AUDIT_SIM_PASS (8/8 clean 0 FP | 6/6 seeded file+suid+socket checks detected)")
 '
 
 echo "=== [7/7] Asserting Real-Sensor Scorecard (Suricata, Zeek, YARA, artex-hunt) ==="

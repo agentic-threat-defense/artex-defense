@@ -298,3 +298,21 @@ DeviceNetworkEvents
 | sort + signal, - count
 ```
 *(Tune the `is_workstation` host prefix / workstation CIDR `10.200.0.0/16` to match your environment so developer OAuth callbacks on `localtest.me` / `127-0-0-1.nip.io` stay out of Tier 1 while cloud IMDS bypasses alert from any host.)*
+
+---
+
+## 8. Observed Threat-Actor Account, Email, Token & Canary Naming Patterns
+
+Across public incident forensics and honeypot reporting, autonomous agentic frameworks (especially ARTEX) frequently leave distinctive synthetic usernames, probe accounts, disposable emails, and monotonic Intent-ID (`iNNNNN`) markers in IdP, ticketing, and web-application logs:
+
+| Pattern / Example | Where Observed | Primary Source |
+| :--- | :--- | :--- |
+| `zz_no_such_user_<hex>`, `zzq.nonexistent`, `precheck.not-a-user`, `zzzrandom<N>`, `zz-no-such-key`, `zz-notexist-` | Login / password-reset / control-404 calibration probes | Unit 42 / Eye Security |
+| `artex.ops@<victim-domain>`, `artex-i13033` *(API token)*, `ARTEX_i13444_CVE2019`, `zzbus_i<N>`, `zz-i13245-j-1`, `i13913canary7988.<domain>` | Created admin accounts, API tokens, Zammad `text_modules` pull-C2 bus, HTTP markers, and DNS RFC 2136 canaries | Merlon B.V. & DIVD (`DIVD-2026-00014` *Project Fazant*, `EUPL-1.2`) |
+| `divdop9x8q@guerrillamailblock.com` *(and randomized `@guerrillamailblock.com` handles)* | Self-service sign-ins / ticket creation via disposable email providers | Merlon B.V. & DIVD (`DIVD-2026-00014`) |
+| `nonexistent-i<N>`, `artex-i<N>-canary`, `/_i<N>_probe_<slug>`, `i<N>-probe` | Intent-ID-tagged probe accounts, endpoints, and cloud/API checks | Wiz Research (`2026-11-25`) / Bitrise / ThreatDefence |
+| `ARTEX` *(fixed console username)*, `ARTEX_WRITE_PROBE`, `ARTEX_PERSIST_OK`, `artex_control_marker` | Console logins & write/persistence verification probes | Theori AIPT / Unit 42 |
+| Mass sequential self-service signups (`user.lifecycle.create` bursts in Okta/Auth0) | Automated registration & workflow abuse | Okta Threat Intelligence |
+| `xalgorix-nonexistent-*`, `xalgorix-missing-*`, `rEdAm0n1337XsS`, `redamon-poc.invalid`, `evil.pentestswarm.invalid` | Adjacent AOF (`Xalgorix`, `RedAmon`, `PentestSwarm`) canary markers | Public AOF source / ThreatDefence |
+
+*(Note: Never block solely on generic disposable-email domains without checking your business signup policy; treat `@guerrillamailblock.com` as a high-signal correlation pivot alongside `user.lifecycle.create` bursts, control-404 canaries, or `iNNNN` Intent-ID sequences.)*

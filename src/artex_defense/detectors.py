@@ -78,6 +78,8 @@ KNOWN_ARTIFACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             r"artex_write_probe|artex-probe-\d+|artex_persist_ok|x-artx-key|"
             r"illegal_redirect_uri_enhanced|rEdAm0n1337XsS|redamon-poc\.invalid|"
             r"xalgorix-(?:nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid|"
+            r"zzbus_i\d{1,8}|zz-i\d{2,8}-[a-z0-9_-]+|(?<![a-z0-9])i\d{2,8}canary[a-z0-9_-]*|"
+            r"artex\.ops@|artex[-_]i\d{2,8}(?=$|[^a-z0-9])|"
             r"/_i\d{2,6}_probe(?:_[a-z0-9_-]+)?(?=$|[\s/?&#])|"
             r"(?:^|[\s/\\_-])i\d{2,6}-probe(?=$|[\s/?&#])|[?&]artex=)",
             re.IGNORECASE,

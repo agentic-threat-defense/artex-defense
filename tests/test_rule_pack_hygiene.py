@@ -453,6 +453,7 @@ def test_tenable_one_audit_files_syntax_and_safety_hygiene() -> None:
     assert 'import "' not in local_yara, "artex_scopeweaver_artifacts.yar must stay module-free for Tenable VM Malware Scan"
     assert "artex_aof_linux_triage.audit" in readme and "artex_aof_windows_triage.audit" in readme
     assert "Tenable ASM" in readme and "Tenable Cloud Security" in readme and "Tenable Identity Exposure" in readme
+    assert "ARTEX-LNX-08:" in linux_audit and "-perm -4000" in linux_audit
 
 
 def test_athar_v050_redirect_stub_and_opx_indicators_present() -> None:

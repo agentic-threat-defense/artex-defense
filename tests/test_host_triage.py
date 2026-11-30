@@ -317,3 +317,31 @@ def test_host_triage_artex_app_container_layout_tp_and_benign_microservice_tn(tm
     (artex_root / "app" / "jwt.key").symlink_to(artex_root / "app" / "keys" / "jwt.key")
     hits = check_filesystem_artifacts([artex_root / "app"])
     assert any("jwt.key" in h.evidence for h in hits)
+
+
+def test_host_triage_divd_volatile_suid_and_webroot_pull_c2_tp_and_tn(tmp_path: Path) -> None:
+    """DIVD-2026-00014: detect SUID-root binary in /var/tmp and webroot pull-C2 loop scripts with 0 FP on normal files."""
+    from artex_defense.host_triage import check_filesystem_artifacts
+
+    # Clean non-SUID script in /var/tmp -> 0 hits
+    clean_root = tmp_path / "clean_var_tmp" / "var" / "tmp"
+    clean_root.mkdir(parents=True)
+    benign_sh = clean_root / "deploy_helper.sh"
+    benign_sh.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    benign_sh.chmod(0o755)
+    assert check_filesystem_artifacts([clean_root]) == []
+
+    # Seeded DIVD Project Fazant artifacts: SUID-root /var/tmp/i95/i95rootsh + webroot zzrloop.sh & i13817loop.sh
+    atk_tmp = tmp_path / "atk_host" / "var" / "tmp" / "i95"
+    atk_web = tmp_path / "atk_host" / "opt" / "zammad" / "public"
+    atk_tmp.mkdir(parents=True)
+    atk_web.mkdir(parents=True)
+    suid_bin = atk_tmp / "i95rootsh"
+    suid_bin.write_bytes(b"\x7fELF")
+    suid_bin.chmod(0o4755)
+    (atk_web / "zzrloop.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (atk_web / "i13817loop.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    hits = check_filesystem_artifacts([tmp_path / "atk_host"])
+    summaries = " | ".join(h.summary for h in hits)
+    assert "SUID-root binary staged in volatile temp directory" in summaries
+    assert "webroot pull-C2 loop" in summaries

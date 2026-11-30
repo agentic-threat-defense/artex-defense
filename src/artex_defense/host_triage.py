@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import stat
 import struct
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -60,6 +61,8 @@ SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 SQL_LINE_COMMENT_RE = re.compile(r"--[^\r\n]*")
 
 TASK_CMD_OUTPUT_RE = re.compile(r"(?:^|[/\\])tasks[/\\]\d+[/\\]i\d+[/\\]cmd-output(?:$|[/\\])", re.IGNORECASE)
+# DIVD-2026-00014 (Project Fazant, Merlon B.V. / EUPL-1.2) on-victim webroot pull-C2 loop & proof file markers
+DIVD_WEBROOT_C2_RE = re.compile(r"^(?:zzrloop\.sh|zz\d+loop\.sh|i\d{2,8}loop\w*\.sh|zzproof\d+_[0-9a-f]{6,16}\.txt)$", re.IGNORECASE)
 
 EXACT_ARTIFACT_FILENAMES: dict[str, tuple[str, str]] = {
     "mitmproxy-ca-cert.pem": ("high", "ARTEX / mitmproxy TLS interception CA certificate"),
@@ -430,6 +433,38 @@ def check_filesystem_artifacts(
                         )
                     )
 
+                elif DIVD_WEBROOT_C2_RE.match(fname):
+                    findings.append(
+                        TriageFinding(
+                            check="filesystem_artifacts",
+                            severity="critical",
+                            summary="ARTEX on-victim webroot pull-C2 loop or proof marker (DIVD Project Fazant pattern)",
+                            evidence=f"file={full_norm}",
+                            path_or_pid=full_norm,
+                        )
+                    )
+                elif not full_path.is_symlink() and (
+                    str(root).replace("\\", "/").rstrip("/").lower().endswith(("/tmp", "/var/tmp", "/dev/shm"))
+                    or any(
+                        seg in f"/{full_path.relative_to(root).as_posix()}".lower()
+                        for seg in ("/tmp/", "/var/tmp/", "/dev/shm/")
+                    )
+                ):
+                    try:
+                        st_mode = full_path.stat().st_mode
+                    except OSError:
+                        st_mode = 0
+                    if stat.S_ISREG(st_mode) and bool(st_mode & stat.S_ISUID):
+                        findings.append(
+                            TriageFinding(
+                                check="filesystem_artifacts",
+                                severity="critical",
+                                summary="SUID-root binary staged in volatile temp directory (/tmp, /var/tmp, /dev/shm)",
+                                evidence=f"file={full_norm} mode={oct(stat.S_IMODE(st_mode))}",
+                                path_or_pid=full_norm,
+                            )
+                        )
+
                 # Optional bounded read-only scan of small text/log/json files for hard-coded ARTEX audit markers
                 if (
                     scan_log_contents
@@ -596,7 +631,7 @@ def check_systemd_persistence(fs_root: Path) -> list[TriageFinding]:
 def _default_live_scan_specs(max_depth: int) -> list[tuple[Path, int]]:
     """Return bounded high-yield live Linux scan roots with tighter depth on /root and /home."""
     specs: list[tuple[Path, int]] = []
-    for path in (Path("/app"), Path("/opt"), Path("/srv"), Path("/var/lib"), Path("/tmp")):
+    for path in (Path("/app"), Path("/opt"), Path("/srv"), Path("/var/lib"), Path("/tmp"), Path("/var/tmp"), Path("/dev/shm")):
         if path.exists():
             specs.append((path, max_depth))
     home_depth = min(max_depth, 4)

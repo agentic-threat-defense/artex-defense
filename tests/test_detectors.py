@@ -241,3 +241,33 @@ def test_athar_pr64_adjacent_aof_keywords_tp_and_nearmiss_tn(tmp_path: Path) -> 
         encoding="utf-8",
     )
     assert scan_telemetry_file(tn_log) == []
+
+
+def test_divd_project_fazant_canary_and_account_markers_tp_and_tn(tmp_path: Path) -> None:
+    """DIVD-2026-00014 (Project Fazant): detect artex.ops@, artex-i<N>, zz-i<N>-, zzbus_i<N>, i<N>canary."""
+    tp_log = tmp_path / "divd_fazant_tp.jsonl"
+    tp_log.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-11-30T08:00:00Z", "source_host": "10.10.249.12", "dest_host": "zammad.corp.local", "actor": "artex.ops@corp.local", "event_type": "http", "http_method": "POST", "http_path": "/api/v1/users", "status_code": 201}',
+                '{"timestamp": "2026-11-30T08:00:02Z", "source_host": "10.10.249.12", "dest_host": "jira.corp.local", "actor": "anon", "event_type": "http", "http_method": "GET", "http_path": "/zz-i13245-j-1?tok=I13245J1", "status_code": 404}',
+                '{"timestamp": "2026-11-30T08:00:05Z", "source_host": "10.10.249.12", "dest_host": "zammad.corp.local", "actor": "artex-i13033", "event_type": "http", "http_method": "GET", "http_path": "/api/v1/tokens", "status_code": 200}',
+                '{"timestamp": "2026-11-30T08:00:08Z", "source_host": "10.10.249.12", "dest_host": "zammad.corp.local", "actor": "svc", "event_type": "http", "http_method": "GET", "http_path": "/api/v1/text_modules?q=zzbus_i13809", "status_code": 200}',
+                '{"timestamp": "2026-11-30T08:00:10Z", "source_host": "10.10.249.12", "dest_host": "i13913canary7988.corp.local", "actor": "svc", "event_type": "dns", "action": "dns_update"}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tp = scan_telemetry_file(tp_log)
+    assert tp and any("unit42_agentic_canary_probe" in c.reasons for c in tp)
+    inds = " ".join(i for c in tp for i in c.matched_indicators).lower()
+    for expected in ("artex.ops@", "zz-i13245-j-1", "artex-i13033", "zzbus_i13809", "i13913canary7988"):
+        assert expected in inds, f"Missing expected marker {expected} in {inds}"
+
+    tn_log = tmp_path / "divd_fazant_tn.jsonl"
+    tn_log.write_text(
+        '{"timestamp": "2026-11-30T08:10:00Z", "source_host": "10.10.249.20", "dest_host": "portal.corp.local", "actor": "ops@corp.local", "event_type": "http", "http_method": "GET", "http_path": "/canary/health", "status_code": 200}\n',
+        encoding="utf-8",
+    )
+    assert scan_telemetry_file(tn_log) == []
