@@ -42,7 +42,7 @@ CA_ENV_KEYS: frozenset[str] = frozenset(
 
 CMDLINE_ARTIFACT_RE = re.compile(
     r"((?:^|[/\\\s\"'])artex(?:[-_](?:server|worker|cli|pro|mx|agent|enrich|readonly|audit|pentest|verify|spawn)|(?=$|[\s\"']))|"
-    r"scopeweaver|antifox|pojun|forang|sco-fix2|"
+    r"scopeweaver|antifox|pojun|forang|sco-fix2|usestrix/strix-sandbox|"
     r"tomicdd/artex|congdonglinux/artex|mitmproxy-ca-cert\.pem|graphics-hook-filter64\.dll|"
     r"artex_config\.json|artex\.yaml)",
     re.IGNORECASE,
@@ -61,6 +61,10 @@ SQL_BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
 SQL_LINE_COMMENT_RE = re.compile(r"--[^\r\n]*")
 
 TASK_CMD_OUTPUT_RE = re.compile(r"(?:^|[/\\])tasks[/\\]\d+[/\\]i\d+[/\\]cmd-output(?:$|[/\\])", re.IGNORECASE)
+# Strix (usestrix/strix) operator/transit-host run telemetry directory (`strix_runs/<run>/{events.jsonl,run.json}`)
+STRIX_RUN_TELEMETRY_RE = re.compile(
+    r"(?:^|[/\\])strix_runs[/\\][^/\\]+[/\\](?:events\.jsonl|run\.json)$", re.IGNORECASE
+)
 # DIVD-2026-00014 (Project Fazant, Merlon B.V. / EUPL-1.2) on-victim webroot pull-C2 loop & proof file markers
 DIVD_WEBROOT_C2_RE = re.compile(r"^(?:zzrloop\.sh|zz\d+loop\.sh|i\d{2,8}loop\w*\.sh|zzproof\d+_[0-9a-f]{6,16}\.txt)$", re.IGNORECASE)
 
@@ -433,6 +437,18 @@ def check_filesystem_artifacts(
                         )
                     )
 
+                elif fname_low in {"events.jsonl", "run.json"} and STRIX_RUN_TELEMETRY_RE.search(
+                    f"/{root.name}/{full_path.relative_to(root).as_posix()}"
+                ):
+                    findings.append(
+                        TriageFinding(
+                            check="filesystem_artifacts",
+                            severity="high",
+                            summary="Strix autonomous pentesting agent run telemetry artifact (strix_runs/)",
+                            evidence=f"file={full_norm}",
+                            path_or_pid=full_norm,
+                        )
+                    )
                 elif DIVD_WEBROOT_C2_RE.match(fname):
                     findings.append(
                         TriageFinding(

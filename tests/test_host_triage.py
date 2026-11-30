@@ -345,3 +345,40 @@ def test_host_triage_divd_volatile_suid_and_webroot_pull_c2_tp_and_tn(tmp_path: 
     summaries = " | ".join(h.summary for h in hits)
     assert "SUID-root binary staged in volatile temp directory" in summaries
     assert "webroot pull-C2 loop" in summaries
+
+
+def test_host_triage_strix_run_dir_and_sandbox_cmdline_tp_and_tn(tmp_path: Path) -> None:
+    """SOCRadar (2026-11-30): detect Strix operator/transit-host strix_runs/ telemetry & strix-sandbox cmdline with 0 FP."""
+    from artex_defense.host_triage import check_filesystem_artifacts, check_proc_proxy_ca_injection
+
+    # Benign app events.jsonl & run.json outside strix_runs/ + doc grep -> 0 FP
+    clean_root = tmp_path / "clean_app"
+    (clean_root / "logs").mkdir(parents=True)
+    (clean_root / "logs" / "events.jsonl").write_text('{"ok": true}\n', encoding="utf-8")
+    (clean_root / "logs" / "run.json").write_text('{"status": "ok"}\n', encoding="utf-8")
+    assert check_filesystem_artifacts([clean_root]) == []
+
+    clean_proc = tmp_path / "clean_proc"
+    (clean_proc / "1001").mkdir(parents=True)
+    (clean_proc / "1001" / "cmdline").write_bytes(b"grep\x00usestrix/strix-sandbox\x00notes.md\x00")
+    (clean_proc / "1001" / "environ").write_bytes(b"PATH=/usr/bin\x00")
+    assert check_proc_proxy_ca_injection(clean_proc) == []
+
+    # Seeded Strix operator/transit artifacts: strix_runs/<run>/{events.jsonl,run.json} + docker ghcr.io/usestrix/strix-sandbox
+    strix_root = tmp_path / "strix_host"
+    run_dir = strix_root / "opt" / "work" / "strix_runs" / "pay-target-01"
+    run_dir.mkdir(parents=True)
+    (run_dir / "events.jsonl").write_text('{"event": "scan_start"}\n', encoding="utf-8")
+    (run_dir / "run.json").write_text('{"agent": "strix"}\n', encoding="utf-8")
+    fs_hits = check_filesystem_artifacts([strix_root])
+    assert len(fs_hits) == 2
+    assert all("strix_runs/" in h.summary for h in fs_hits)
+
+    atk_proc = tmp_path / "atk_proc"
+    (atk_proc / "4242").mkdir(parents=True)
+    (atk_proc / "4242" / "cmdline").write_bytes(
+        b"docker\x00run\x00--rm\x00ghcr.io/usestrix/strix-sandbox:latest\x00"
+    )
+    (atk_proc / "4242" / "environ").write_bytes(b"PATH=/usr/bin\x00")
+    proc_hits = check_proc_proxy_ca_injection(atk_proc)
+    assert len(proc_hits) == 1 and "usestrix/strix-sandbox" in proc_hits[0].evidence
