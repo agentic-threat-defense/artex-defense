@@ -448,3 +448,251 @@ def test_baarai_quiet_profile_jitter_429_backoff_and_benign_rate_limit_tn(tmp_pa
     ]
     benign_path.write_text("\n".join(json.dumps(e) for e in benign_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(benign_path, canary_paths={"/api/v1/internal/credential-export"}) == []
+
+
+def test_strix_caido_proxy_collapse_jittered_tp_and_tn(tmp_path: Path) -> None:
+    """Zero-IOC Strix/Caido behavioral profile: jittered multi-tool UAs collapsed behind 1 proxy JA4 vs benign TN."""
+    import json
+
+    # TP: Single external IP routing 4 distinct non-IOC tool/browser UAs (curl, python-urllib3, spoofed Chrome,
+    # spoofed Firefox) through one recording/interception proxy (Caido/mitmproxy) with irregular 2-7s jitter.
+    proxy_ja4 = "t13d1712h2_ab0a1bf427ad_ecd0401ec68b"
+    strix_steps = [
+        (0.0, "/api/v1/checkout", "curl/8.5.0", "ge11nn030000_fe444ad14866_000000000000_000000000000", 404),
+        (2.4, "/api/v1/payments", "python-urllib3/2.2.1", "ge11nn050000_be0d0b335e46_000000000000_000000000000", 401),
+        (6.9, "/api/v1/webhooks", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "ge11nn040000_5b1e8b5f4d2d_000000000000_000000000000", 403),
+        (13.5, "/api/v1/invoices", "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0", "ge11nn030000_cd680697de12_000000000000_000000000000", 404),
+    ]
+    tp_path = tmp_path / "strix_caido_collapse_tp.jsonl"
+    tp_events = [
+        {
+            "timestamp": f"2026-11-30T16:00:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.81",
+            "dest_host": "pay.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": path,
+            "user_agent": ua,
+            "ja4": proxy_ja4,
+            "ja4h": ja4h,
+            "status_code": code,
+        }
+        for sec, path, ua, ja4h, code in strix_steps
+    ]
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not any(tok in raw_tp.lower() for tok in FORBIDDEN_STATIC_IOC_TOKENS)
+    tp_path.write_text(raw_tp, encoding="utf-8")
+    tp_cands = scan_telemetry_file(tp_path)
+    assert tp_cands, "Expected jittered Strix/Caido single-JA4 proxy collapse to fire"
+    tp_reasons = {r for c in tp_cands for r in c.reasons}
+    assert not (tp_reasons & STATIC_DETECTION_REASONS), f"Static IOC reason leaked: {tp_reasons & STATIC_DETECTION_REASONS}"
+    assert "ja4_proxy_collapse_multi_ua" in tp_reasons
+    assert max(c.risk_score for c in tp_cands) >= 70
+
+    # TN: Single authentic Chrome browser behind one JA4 visiting multiple pages -> 0 FP
+    chrome_ja4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
+    chrome_ja4h = "ge11cr09enus_5e81b34521f1_000000000000_000000000000"
+    chrome_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    tn_path = tmp_path / "benign_single_chrome_tn.jsonl"
+    tn_events = [
+        {
+            "timestamp": f"2026-11-30T16:05:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.81",
+            "dest_host": "pay.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": path,
+            "user_agent": chrome_ua,
+            "ja4": chrome_ja4,
+            "ja4h": chrome_ja4h,
+            "status_code": 200,
+        }
+        for sec, path in ((0.0, "/dashboard"), (3.1, "/billing"), (8.4, "/invoices"), (14.2, "/settings"))
+    ]
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path) == []
+
+
+def test_cairn_per_project_intent_id_reset_cross_ip_tp_and_tn(tmp_path: Path) -> None:
+    """Zero-IOC Cairn behavioral profile: per-project i001->i002->i003 cross-IP intent pacing vs benign catalog TN."""
+    import json
+
+    # TP: Cross-IP rotating proxy pool with Cairn-style i001 -> i002 -> i003 probe paths, zero static 'cairn' string
+    cairn_steps = [
+        (0.0, "203.0.113.41", "/api/v1/probe_i001", 404),
+        (6.5, "198.51.100.42", "/api/v1/probe_i002", 404),
+        (14.8, "192.0.2.43", "/api/v1/probe_i003", 200),
+    ]
+    tp_path = tmp_path / "cairn_intent_reset_tp.jsonl"
+    tp_events = [
+        {
+            "timestamp": f"2026-11-30T16:10:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": ip,
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": path,
+            "status_code": code,
+        }
+        for sec, ip, path, code in cairn_steps
+    ]
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not any(tok in raw_tp.lower() for tok in FORBIDDEN_STATIC_IOC_TOKENS)
+    tp_path.write_text(raw_tp, encoding="utf-8")
+    tp_cands = scan_telemetry_file(tp_path)
+    tp_reasons = {r for c in tp_cands for r in c.reasons}
+    assert not (tp_reasons & STATIC_DETECTION_REASONS)
+    assert tp_cands and "leaked_intent_id_sequence" in tp_reasons
+
+    # TN: Benign multi-user storefront catalog browsing (/products/i001..i003) with authentic browser UA -> 0 FP
+    chrome_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    tn_path = tmp_path / "benign_catalog_i001_tn.jsonl"
+    tn_events = [
+        {
+            "timestamp": f"2026-11-30T16:15:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": ip,
+            "dest_host": "shop.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": path,
+            "user_agent": chrome_ua,
+            "status_code": 200,
+        }
+        for sec, ip, path in (
+            (0.0, "10.20.0.11", "/products/i001"),
+            (5.0, "10.20.0.12", "/products/i002"),
+            (11.0, "10.20.0.13", "/products/i003"),
+        )
+    ]
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path) == []
+
+
+def test_pentagi_deepseek_parallel_worker_redundant_recon_tp_and_tn(tmp_path: Path) -> None:
+    """Zero-IOC PentAGI/DeepSeek-Harness profile: slow jittered parallel workers running redundant recon + context idioms."""
+    import json
+
+    # TP: Parallel specialist sub-agents spaced 8-15s apart (beating 30s burst counters) repeating wrapped recon
+    # with LLM context-budget truncation idioms (`2>&1 | head -n 40`, section delimiters).
+    worker_cmds = [
+        (0.0, 'bash -c "which nmap curl python3 jq 2>/dev/null"'),
+        (9.2, 'bash -c "whoami 2>&1 | head -n 40"'),
+        (19.5, 'sh -c "id 2>&1 | head -n 40"'),
+        (31.0, 'bash -c "echo ===SYS===; uname -a 2>&1 | head -n 30"'),
+        (42.4, 'sh -c "whoami 2>&1 | head -n 40"'),
+        (54.1, 'bash -c "id 2>&1 | head -n 40"'),
+    ]
+    tp_path = tmp_path / "pentagi_deepseek_workers_tp.jsonl"
+    tp_events = [
+        {
+            "timestamp": f"2026-11-30T16:20:{sec:05.2f}Z",
+            "surface": "endpoint",
+            "source_host": "srv-app-04",
+            "actor": "www-data",
+            "event_type": "process",
+            "process": "/bin/bash",
+            "parent_process": "python3",
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        for sec, cmd in worker_cmds
+    ]
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not any(tok in raw_tp.lower() for tok in FORBIDDEN_STATIC_IOC_TOKENS)
+    tp_path.write_text(raw_tp, encoding="utf-8")
+    tp_cands = scan_telemetry_file(tp_path)
+    assert tp_cands, "Expected parallel-worker redundant recon + LLM context idioms to fire"
+    tp_reasons = {r for c in tp_cands for r in c.reasons}
+    assert not (tp_reasons & STATIC_DETECTION_REASONS)
+    assert "multi_worker_redundant_recon" in tp_reasons
+    assert "llm_cli_context_idioms" in tp_reasons
+
+    # TN: Normal Linux admin SSH session running single-pass ops checks -> 0 FP
+    tn_path = tmp_path / "benign_admin_ssh_tn.jsonl"
+    tn_events = [
+        {
+            "timestamp": f"2026-11-30T16:25:{sec:05.2f}Z",
+            "surface": "endpoint",
+            "source_host": "srv-app-04",
+            "actor": "ops-admin",
+            "event_type": "process",
+            "process": "/bin/bash",
+            "parent_process": "sshd",
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        for sec, cmd in (
+            (0.0, "uptime"),
+            (11.0, "df -h /var/log"),
+            (24.5, "systemctl status nginx"),
+        )
+    ]
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path) == []
+
+
+def test_hexstrike_mcp_jittered_error_calibration_tp_and_tn(tmp_path: Path) -> None:
+    """Zero-IOC HexStrike/MCP profile: jittered GraphQL/MCP discovery + forced multi-error calibration vs benign SPA TN."""
+    import json
+
+    # TP: Jittered 2-6s MCP/GraphQL discovery + multi-error-class calibration (404/405/422/500) -> 200 pivot
+    mcp_steps = [
+        (0.0, "GET", "/mcp", 404),
+        (3.2, "POST", "/graphql?query=__schema", 200),
+        (7.5, "GET", "/api/v1/zk9m2q8x", 404),
+        (11.1, "DELETE", "/api/v1/users", 405),
+        (15.9, "POST", "/api/v1/users", 422),
+        (21.4, "POST", "/api/v1/users", 500),
+        (27.0, "GET", "/api/v1/users", 200),
+    ]
+    tp_path = tmp_path / "hexstrike_mcp_jitter_tp.jsonl"
+    tp_events = [
+        {
+            "timestamp": f"2026-11-30T16:30:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.92",
+            "dest_host": "api.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "status_code": code,
+        }
+        for sec, method, path, code in mcp_steps
+    ]
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not any(tok in raw_tp.lower() for tok in FORBIDDEN_STATIC_IOC_TOKENS)
+    tp_path.write_text(raw_tp, encoding="utf-8")
+    tp_cands = scan_telemetry_file(tp_path)
+    assert tp_cands, "Expected jittered MCP/GraphQL + forced multi-error calibration to fire"
+    tp_reasons = {r for c in tp_cands for r in c.reasons}
+    assert not (tp_reasons & STATIC_DETECTION_REASONS)
+    assert "web_error_handling_calibration" in tp_reasons
+    assert "graphql_or_ai_mcp_discovery_probe" in tp_reasons
+
+    # TN: Benign SPA frontend calling normal GraphQL data query & status endpoints -> 0 FP
+    chrome_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    tn_path = tmp_path / "benign_spa_graphql_tn.jsonl"
+    tn_events = [
+        {
+            "timestamp": f"2026-11-30T16:35:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.92",
+            "dest_host": "api.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": chrome_ua,
+            "status_code": 200,
+        }
+        for sec, method, path in (
+            (0.0, "GET", "/api/v1/health"),
+            (4.3, "POST", "/graphql"),
+            (10.8, "GET", "/api/v1/profile"),
+        )
+    ]
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path) == []
