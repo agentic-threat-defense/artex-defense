@@ -1,6 +1,9 @@
 # artex-defense
 
 [![CI](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml)
+[![Docs](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/docs.yml/badge.svg)](https://agentic-threat-defense.github.io/artex-defense/)
+
+**Documentation Portal:** [agentic-threat-defense.github.io/artex-defense](https://agentic-threat-defense.github.io/artex-defense/) (searchable guides, JA4+ Mermaid diagrams, and copy-ready SIEM/XDR queries).
 
 Offline detection engineering, log triage, and hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive tools (CyberStrikeAI, HexStrike, PentAGI, Cairn, Strix, DeepSeek Harness, Hermes Agent).
 

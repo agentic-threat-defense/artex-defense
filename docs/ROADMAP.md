@@ -19,7 +19,7 @@
 - **Scheduled Defensive Threat-Intel Watchtower (`artex-hunt watchtower` + `scripts/systemd/`):**
   - **57 live-verified** allowlisted HTTPS public defensive feeds (international CERTs, cloud/IdP TI, PCAP/NSM archives, defensive repos, and categorized GitHub `releases.atom` tracking including `BaaRai/ARTEX`), SQLite deduplication (`quarantine/watchtower/state.sqlite`), streaming XML size & prolog DTD guards, optional local Ollama GPU gap analysis, and `systemd` 6-hour user timer templates.
 - **Validation & Adversarial Hardening:**
-  - **129 automated tests** (including adversarial security hardening, native CloudTrail/GCP/IdP/IPFIX parsers, rule-pack hygiene linters, and Zero-IOC regressions), **42-dataset** synthetic precision/recall harness (`22` multi-surface scenarios + `20` benign baselines), three rounds of blind stress testing (`docs/blind_stress_test_log.md`), and real-sensor validation across Suricata 7, Zeek LTS, YARA, Tenable `.audit`, Nginx, and Linux kernel `auditd`.
+  - **132 automated tests** (including adversarial security hardening, native CloudTrail/GCP/IdP/IPFIX parsers, rule-pack hygiene linters, MkDocs build-hook tests, and Zero-IOC regressions), **42-dataset** synthetic precision/recall harness (`22` multi-surface scenarios + `20` benign baselines), three rounds of blind stress testing (`docs/blind_stress_test_log.md`), and real-sensor validation across Suricata 7, Zeek LTS, YARA, Tenable `.audit`, Nginx, and Linux kernel `auditd`.
 
 ---
 

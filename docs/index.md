@@ -1,0 +1,68 @@
+# ARTEX Defense — Agentic Threat Detection Workbench
+
+Offline detection engineering, log triage, and behavioral hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive frameworks (**CyberStrikeAI**, **HexStrike**, **PentAGI**, **Cairn**, **Strix**, **DeepSeek Harness**, **Hermes Agent**).
+
+> [!WARNING]
+> **Operational Safety (Zero Bare-Metal Exposure):** Never browse, curl, or pull raw attacker directories (`SimpleHTTP`), exposed operator consoles, or suspect C2 infrastructure from a bare-metal workstation. Use passive intelligence platforms to triage infrastructure, inspect artifacts only inside an isolated snapshotted VM, and sanitize untrusted logs offline via `./scripts/sandbox-scan.sh`. See the [Quarantine & Evidence SOP](quarantine_sop.md).
+
+---
+
+## Start Where You Need
+
+| Role | Recommended Starting Point |
+| :--- | :--- |
+| **CISOs, SOC Leads & Defenders** | [Executive & Technical AOF Defensive Guidance](aof_defensive_guidance.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and copy-ready KQL / CQL / EQL / SPL / Linux hunt queries. |
+| **Detection Engineers** | [SOC SIEM Validation Playbook](soc_siem_validation_playbook.md) & [Production Adaptation Pack](production_adaptation_pack.md) — schema validation, 7-day shadow-mode baselines, NAT/proxy tuning, and deception canaries. |
+| **Threat Hunters & Network Analysts** | [JA4+ Agentic Hunting Guide](ja4_agentic_hunting_guide.md) & [Advanced Hunting Hypotheses](advanced_hunting_hypotheses.md) — wire-verified Go/Python/`curl` JA4/JA4H nuance, recording-proxy collapse, and TLS 1.3 causal loop hunting. |
+| **Blue Team & Architecture** | [Edge-to-Endpoint Hardening](edge_to_endpoint_hardening.md) & [ARTEX Threat Model](artex_threat_model.md) — perimeter, identity, cloud control-plane, and operator-host controls. |
+| **Purple Teams & Lab Evaluators** | [Live-Lab & Purple-Team Evaluation Guide](LAB_EVALUATION_GUIDE.md) — 2-minute offline CLI run, isolated Docker & KVM validation ranges, and 42 synthetic evaluation datasets. |
+| **Incident Responders** | [Quarantine & Evidence SOP](quarantine_sop.md) — zero bare-metal exposure handling, `--network=none` Docker log/transcript sanitizers, and strictly read-only `artex-hunt host-triage`. |
+
+---
+
+## Drop-In Detection Rule Packs (GitHub)
+
+All detection artifacts are maintained directly in the [`agentic-threat-defense/artex-defense`](https://github.com/agentic-threat-defense/artex-defense) repository and cross-validated in CI:
+
+| Pack | Repository Location | Coverage |
+| :--- | :--- | :--- |
+| **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 21 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
+| **Compiled SIEM / XDR Queries** | [`rules/queries/compiled_sigma/`](../rules/queries/compiled_sigma/) | 8 precompiled target packs: Elastic ES\|QL & Lucene, Microsoft KQL / Defender XDR / Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, and SentinelOne S1QL. |
+| **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 27 Suricata SIDs (`9100001`–`9100027`) + 7 Zeek behavioral notices (HTTP 4xx calibration, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
+| **YARA Signatures** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX, ScopeWeaver, BLOODALCHEMY, and localized/adjacent AOF artifacts. |
+| **Tenable One / Nessus `.audit`** | [`rules/tenable/`](../rules/tenable/) | Bounded read-only host compliance packs (`8` Linux checks `ARTEX-LNX-01..08` + `6` Windows checks `ARTEX-WIN-01..06`), plus ASM/Cloud/Identity hunting guidance. |
+| **Enterprise Intel & JA4+ JSON** | [`rules/intel_hunting/`](../rules/intel_hunting/) | Passive infrastructure hunt queries (Censys, Shodan, Hunt.io, FOFA, GreyNoise, URLScan, Silent Push) and machine-readable `ja4_agentic_patterns.json`. |
+
+---
+
+## Quick Start (100% Offline CLI)
+
+```bash
+git clone https://github.com/agentic-threat-defense/artex-defense.git
+cd artex-defense
+
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev,sigma]"
+
+# Run the offline automated test suite (parsers, Zero-IOC evasion, IdPs, IPFIX, Sigma)
+.venv/bin/pytest -v -m "not live"
+
+# Run the 42-dataset Precision/Recall evaluation harness
+.venv/bin/artex-hunt eval
+
+# Stage 1 deterministic log scan (0 LLM tokens; optional allowlists & deception canaries)
+.venv/bin/artex-hunt scan tests/fixtures/sample_telemetry.jsonl \
+  --scanner-ip 10.50.0.0/24 \
+  --trusted-proxy-ip 10.20.0.0/24 \
+  --canary-path /api/v1/internal/credential-export
+
+# Strictly read-only Linux / offline-image host triage
+.venv/bin/artex-hunt host-triage
+```
+
+---
+
+## Scope & Provenance
+
+- **Workbench vs. Live Production:** `artex-defense` is an offline detection-engineering workbench and single-case triage kit. In live SOC environments, deploy the compiled SIEM/XDR/network rules with per-entity rolling baselines rather than piping raw firehoses through a standalone CLI/LLM.
+- **Verification & Governance:** Review the [Blind Stress-Test Log](blind_stress_test_log.md), [Adversarial Review Board](ADVERSARIAL_REVIEW_BOARD.md), [Roadmap](ROADMAP.md), and [References & Acknowledgments](REFERENCES_AND_ACKNOWLEDGMENTS.md).

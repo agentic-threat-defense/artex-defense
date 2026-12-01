@@ -1,0 +1,90 @@
+site_name: ARTEX Defense
+site_description: >-
+  Offline detection engineering, JA4+ hunting, and Zero-IOC behavioral defenses
+  for ARTEX and Agentic Offensive Frameworks (AOFs).
+site_url: https://agentic-threat-defense.github.io/artex-defense/
+repo_url: https://github.com/agentic-threat-defense/artex-defense
+repo_name: agentic-threat-defense/artex-defense
+edit_uri: edit/main/docs/
+
+docs_dir: docs
+exclude_docs: |
+  private_refs/
+  intel_corpus/external_feeds/
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.view
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home: index.md
+  - Defensive Guidance:
+      - Executive & Technical AOF Guidance: aof_defensive_guidance.md
+      - Edge-to-Endpoint Hardening: edge_to_endpoint_hardening.md
+      - ARTEX Threat Model: artex_threat_model.md
+  - Hunting & Fingerprinting:
+      - JA4+ Agentic Hunting Guide: ja4_agentic_hunting_guide.md
+      - Advanced Hunting Hypotheses: advanced_hunting_hypotheses.md
+  - SOC & Production:
+      - SOC SIEM Validation Playbook: soc_siem_validation_playbook.md
+      - Production Adaptation Pack: production_adaptation_pack.md
+  - Labs & OpSec:
+      - Live-Lab & Purple-Team Guide: LAB_EVALUATION_GUIDE.md
+      - Quarantine & Evidence SOP: quarantine_sop.md
+  - Research & Provenance:
+      - References & Acknowledgments: REFERENCES_AND_ACKNOWLEDGMENTS.md
+      - Public Advisories Corpus (2026-11): intel_corpus/artex_public_advisories_2026_11.md
+      - Blind Stress-Test Log: blind_stress_test_log.md
+      - Adversarial Review Board: ADVERSARIAL_REVIEW_BOARD.md
+      - Roadmap: ROADMAP.md
+      - Initial Delivery Snapshot (2026-11-21): FIRST_DRAFT_DELIVERY.md

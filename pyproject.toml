@@ -17,6 +17,10 @@ dependencies = [
 dev = [
     "pytest>=8.3.0",
 ]
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5,<10",
+]
 sigma = [
     "pysigma>=1.0.0",
     "sigma-cli>=2.0.0",
