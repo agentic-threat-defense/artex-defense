@@ -696,3 +696,109 @@ def test_hexstrike_mcp_jittered_error_calibration_tp_and_tn(tmp_path: Path) -> N
     ]
     tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(tn_path) == []
+
+
+def test_malformed_llm_browser_ua_cluster_without_ja4_tp_and_tn(tmp_path: Path) -> None:
+    """Zero-IOC LLM-improvised / truncated browser UA cluster caught in plain HTTP logs (no JA4, no static IOCs) with 0 FP."""
+    import json
+
+    # TP: Plain HTTP 200 OK logs (NO JA4, NO JA4H, NO 4xx burst, NO static IOCs) with slow jittered pacing,
+    # emitting multiple syntactically malformed/truncated browser UAs never sent by authentic browsers.
+    malformed_steps = [
+        (0.0, "/dashboard", "Chrome/120"),
+        (4.2, "/api/v1/users", "Mozilla/5.0 Gecko"),
+        (9.7, "/api/v1/settings", "Mozilla/5.0 (X11; Linux) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"),
+        (16.1, "/api/v1/audit", "Mozilla/5.0 (compatible; Googlebot)"),
+        (23.5, "/api/v1/export", "Mozilla/5.0 Chrome/124.0"),
+    ]
+    tp_path = tmp_path / "malformed_llm_ua_tp.jsonl"
+    tp_events = [
+        {
+            "timestamp": f"2026-11-30T17:00:{sec:05.2f}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.99",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": path,
+            "user_agent": ua,
+            "status_code": 200,
+        }
+        for sec, path, ua in malformed_steps
+    ]
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not any(tok in raw_tp.lower() for tok in FORBIDDEN_STATIC_IOC_TOKENS)
+    tp_path.write_text(raw_tp, encoding="utf-8")
+    tp_cands = scan_telemetry_file(tp_path)
+    assert tp_cands, "Expected malformed_llm_browser_ua_cluster to fire without JA4"
+    tp_reasons = {r for c in tp_cands for r in c.reasons}
+    assert not (tp_reasons & STATIC_DETECTION_REASONS)
+    assert "malformed_llm_browser_ua_cluster" in tp_reasons
+    assert max(c.risk_score for c in tp_cands) >= 70
+
+    # TN 1: Shared corporate NAT IP with authentic Chrome/Firefox/Safari/Edge/Googlebot + bare Mozilla/5.0 -> 0 FP
+    real_uas = [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "Mozilla/5.0",
+    ]
+    tn_nat_path = tmp_path / "benign_nat_real_browsers_tn.jsonl"
+    tn_nat_events = [
+        {
+            "timestamp": f"2026-11-30T17:05:{idx * 3:02d}.00Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.100",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": f"/page/{idx}",
+            "user_agent": ua,
+            "status_code": 200,
+        }
+        for idx, ua in enumerate(real_uas)
+    ]
+    tn_nat_path.write_text("\n".join(json.dumps(e) for e in tn_nat_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_nat_path) == []
+
+    # TN 2: Single quirky internal script repeating 1 constant malformed UA + exempt /healthz probe -> 0 FP
+    tn_single_path = tmp_path / "benign_single_quirky_monitor_tn.jsonl"
+    tn_single_events = [
+        {
+            "timestamp": "2026-11-30T17:10:00Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.101",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/api/v1/inventory",
+            "user_agent": "Mozilla/5.0 (X11; Linux)",
+            "status_code": 200,
+        },
+        {
+            "timestamp": "2026-11-30T17:10:05Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.101",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/api/v1/inventory",
+            "user_agent": "Mozilla/5.0 (X11; Linux)",
+            "status_code": 200,
+        },
+        {
+            "timestamp": "2026-11-30T17:10:10Z",
+            "surface": "web_portal",
+            "source_host": "10.20.0.101",
+            "dest_host": "portal.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/healthz",
+            "user_agent": "Chrome/120",
+            "status_code": 200,
+        },
+    ]
+    tn_single_path.write_text("\n".join(json.dumps(e) for e in tn_single_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_single_path) == []

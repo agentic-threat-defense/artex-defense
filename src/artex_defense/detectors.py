@@ -242,6 +242,7 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "causal_tls_action_loop": 75,
     "encrypted_tls_agent_turn_loop": 65,
     "browser_ua_stack_impersonation": 65,
+    "malformed_llm_browser_ua_cluster": 70,
     "web_error_handling_calibration": 70,
     "graphql_or_ai_mcp_discovery_probe": 70,
     "ja4_client_stack_whiplash": 70,
@@ -387,6 +388,18 @@ EXPLICIT_BOUNDED_ARTEX_UA_RE = re.compile(
 # (e.g. BushidoToken 2026-11-20 & Unit 42: authorized-exposure-audit/6, authorised-scan, security-testing; authorized)
 SELF_PROCLAIMED_AUTH_UA_RE = re.compile(
     r"authori[sz]ed[-_ ;/]+(?:scan|audit|pentest|exposure|security|recon|research|testing)",
+    re.IGNORECASE,
+)
+
+# Zero-IOC behavioral detector for syntactically malformed / truncated browser User-Agents improvised by LLMs
+# (never emitted by real Chrome/Firefox/Safari/Edge/Googlebot; requires >=2 distinct variants per source IP).
+MALFORMED_LLM_BROWSER_UA_RE = re.compile(
+    r"^(?:Chrome|Firefox|Safari|Edge)(?:/\d{1,3}(?:\.\d{1,4})?)?$"
+    r"|^Mozilla/5\.0\s+(?:Chrome/\d|Gecko$|AppleWebKit/[\d.]+$)"
+    r"|^Mozilla/5\.0\s+\((?:Windows NT [\d.]+(?:;\s*Win64;\s*x64)?|X11;\s*Linux(?:\s+x86_64)?|Macintosh;\s*Intel Mac OS X[^)]*)\)$"
+    r"|^Mozilla/5\.0\s+\(compatible;\s*Googlebot\)$"
+    r"|(?<![A-Za-z0-9_-])Chrome/\d{2,3}(?:\.\d{1,3})?(?=\s|$)"
+    r"|AppleWebKit/537\.36\s+Chrome/",
     re.IGNORECASE,
 )
 
@@ -1879,6 +1892,7 @@ def _inspect_window_signals(
     saw_non_asset_4xx = False
     non_asset_error_count = 0
     non_asset_error_codes: set[int] = set()
+    malformed_browser_uas: set[str] = set()
     worker_crash_5xx_count = 0
     worker_crash_paths: set[str] = set()
     worker_crash_size_seq: list[int] = []
@@ -2184,6 +2198,8 @@ def _inspect_window_signals(
             ev_path_base
             and (STATIC_ASSET_PATH_RE.search(ev_path_base) or _HEALTH_PROBE_PATH_RE.search(ev_path_base))
         )
+        if ua_raw and not is_health_or_asset and MALFORMED_LLM_BROWSER_UA_RE.search(ua_raw.strip()):
+            malformed_browser_uas.add(ua_raw.strip()[:80])
         if ev_method in {"POST", "PUT", "PATCH"} and ev_path_base and not is_health_or_asset:
             # Exclude 503 (load-balancer / maintenance backoff); track genuine worker crashes (500/502)
             if status in {500, 502}:
@@ -2569,6 +2585,14 @@ def _inspect_window_signals(
     if len(error_uas) >= 3:
         reasons.add("ua_diversity_on_errors")
         indicators.add(f"distinct_error_uas:{len(error_uas)}")
+
+    # Zero-IOC LLM-improvised / truncated browser User-Agent cluster (works even without JA4 telemetry)
+    if len(malformed_browser_uas) >= 2:
+        reasons.add("malformed_llm_browser_ua_cluster")
+        indicators.add(
+            f"malformed_llm_browser_uas:{len(malformed_browser_uas)}:"
+            + "|".join(sorted(malformed_browser_uas)[:4])
+        )
 
     # Edge appliance / login rapid spray & path probing
     # Catches both fast sprays (<=2.5s, >=5 fails) AND throttled 4-6s sprays on edge/login endpoints (>=10 fails, >=90% fail)
