@@ -539,7 +539,36 @@ def _normalize_cloudtrail_record(record: dict[str, Any]) -> dict[str, Any]:
 
     if err_code:
         err_low = err_code.lower()
-        status_code = 401 if any(t in err_low for t in ("invalidclienttoken", "expiredtoken", "unauthorized")) else 403
+        if any(
+            t in err_low
+            for t in (
+                "invalidclienttoken",
+                "expiredtoken",
+                "unrecognizedclient",
+                "invalidsignature",
+                "signaturedoesnotmatch",
+                "authexception",
+            )
+        ):
+            status_code = 401
+        elif any(
+            t in err_low
+            for t in (
+                "accessdenied",
+                "unauthorized",
+                "forbidden",
+                "permissiondenied",
+                "authfailure",
+                "notauthorized",
+            )
+        ):
+            status_code = 403
+        elif any(t in err_low for t in ("nosuch", "notfound", "doesnotexist")):
+            status_code = 404
+        elif any(t in err_low for t in ("alreadyexists", "duplicate", "conflict", "inuse")):
+            status_code = 409
+        else:
+            status_code = 400
     else:
         status_code = 200
 

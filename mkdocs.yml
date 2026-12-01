@@ -84,7 +84,7 @@ nav:
   - Research & Provenance:
       - References & Acknowledgments: REFERENCES_AND_ACKNOWLEDGMENTS.md
       - Public Advisories Corpus (2026-11): intel_corpus/artex_public_advisories_2026_11.md
-      - Real-World Uncurated Benchmark (309k Events): real_world_benign_benchmark.md
+      - Real-World Uncurated Benchmark (615k Events): real_world_benign_benchmark.md
       - Blind Stress-Test Log: blind_stress_test_log.md
       - Adversarial Review Board: ADVERSARIAL_REVIEW_BOARD.md
       - Roadmap: ROADMAP.md

@@ -663,6 +663,12 @@ CLOUD_IAC_ACTOR_ROLE_RE = re.compile(
     r"orca[-_](?:scanner|security)|prisma[-_]cloud)(?:$|[:/_@-])",
     re.IGNORECASE,
 )
+# AWS / GCP / Azure interactive Web Console backend user-agents (only honored alongside authoritative sessionContext
+# or ConsoleLogin so spoofed User-Agent headers on stolen static AKIA keys can never bypass CLI detection).
+CLOUD_CONSOLE_UI_UA_RE = re.compile(
+    r"(?:console\.[a-z0-9.-]*amazonaws\.com|signin\.amazonaws\.com|s3console|aws-internal/|coral/jakarta|console\.cloud\.google\.com|portal\.azure\.com)",
+    re.IGNORECASE,
+)
 # Google-managed platform service agents (never excludes user-managed *.iam.gserviceaccount.com or default compute@developer SAs)
 GCP_MANAGED_SERVICE_AGENT_RE = re.compile(
     r"(?:@gcp-sa-[a-z0-9.-]+\.iam\.gserviceaccount\.com|@cloudservices\.gserviceaccount\.com|-system@[a-z0-9.-]+\.gserviceaccount\.com)$",
@@ -1960,6 +1966,8 @@ def _inspect_window_signals(
     cloud_ssm_decrypt_hits = 0
     cloud_ec2_role_external_sensitive = False
     cloud_api_event_count = 0
+    cloud_programmatic_api_count = 0
+    cloud_programmatic_services_seen: set[str] = set()
     saw_cloud_secret_read_200 = False
     saw_graphql_introspection = False
     post_introspection_api_hits = 0
@@ -2352,10 +2360,14 @@ def _inspect_window_signals(
             if ua_raw and ua_raw != "-":
                 error_uas.add(ua_raw)
                 # Normalize UA to client product family so minor patch bumps behind a corporate NAT
-                # (e.g., Debian APT-HTTP/1.3 (0.8.16~ubuntu10.16 vs .17 vs .22)) do not look like UA rotation.
-                ua_base = ua_family if ua_family else re.sub(r"\([^)]*\)", "", ua_raw).strip()
-                ua_base = re.sub(r"/[\d._~+-]+", "", ua_base).strip().lower()
-                ua_base = re.sub(r"\s+", " ", ua_base)[:48]
+                # (e.g., Debian APT-HTTP/1.3 (0.8.16~ubuntu10.16 vs .17 vs .22)) or multi-backend AWS Web Console
+                # tabs (console.amazonaws.com / console.ec2.amazonaws.com / S3Console) do not look like UA rotation.
+                if ev.get("surface") == "cloud_iam" and CLOUD_CONSOLE_UI_UA_RE.search(ua_raw):
+                    ua_base = "aws_console"
+                else:
+                    ua_base = ua_family if ua_family else re.sub(r"\([^)]*\)", "", ua_raw).strip()
+                    ua_base = re.sub(r"/[\d._~+-]+", "", ua_base).strip().lower()
+                    ua_base = re.sub(r"\s+", " ", ua_base)[:48]
                 if ua_base:
                     error_ua_base_families.add(ua_base)
         elif (
@@ -2488,6 +2500,22 @@ def _inspect_window_signals(
         if ev.get("surface") == "cloud_iam":
             cloud_api_event_count += 1
             actor_str = str(ev.get("actor", ""))
+            # Distinguish authoritative AWS/Cloud Web Console UI hydration calls (sessionContext present +
+            # console backend UA, or ConsoleLogin) from programmatic API-key CLI/SDK automation. Never trust UA
+            # alone on static AKIA keys so spoofed `User-Agent: console.amazonaws.com` cannot evade detection.
+            ct_ui = raw_obj.get("userIdentity") if isinstance(raw_obj.get("userIdentity"), dict) else {}
+            ct_access_key = str(ct_ui.get("accessKeyId") or "")
+            ct_has_session_ctx = isinstance(ct_ui.get("sessionContext"), dict) and bool(ct_ui.get("sessionContext"))
+            is_auth_console_ui = (
+                action_norm == "consolelogin"
+                or (
+                    bool(CLOUD_CONSOLE_UI_UA_RE.search(ua_raw))
+                    and ct_has_session_ctx
+                    and not ct_access_key.startswith("AKIA")
+                )
+            )
+            if not is_auth_console_ui:
+                cloud_programmatic_api_count += 1
             # Require verified IaC/CSPM role or Google-managed service-agent identity (NEVER suppress on spoofable UA alone)
             if (
                 CLOUD_IAC_ACTOR_ROLE_RE.search(actor_str)
@@ -2501,7 +2529,10 @@ def _inspect_window_signals(
             else:
                 svc_haystack = f"{ev.get('event_type', '')} {ev.get('dest_host', '')} {action_raw} {ev_path} {cmd_raw}"
             for sm in CLOUD_SERVICE_TOKEN_RE.finditer(svc_haystack):
-                cloud_services_seen.add(sm.group(1).lower())
+                svc_tok = sm.group(1).lower()
+                cloud_services_seen.add(svc_tok)
+                if not is_auth_console_ui:
+                    cloud_programmatic_services_seen.add(svc_tok)
             cloud_action_blob = f"{action_raw} {ev_path} {cmd_raw}"
             if EC2_USERDATA_ACTION_RE.search(cloud_action_blob) or (
                 action_norm == "describeinstanceattribute" and "userdata" in searchable.lower()
@@ -2650,15 +2681,15 @@ def _inspect_window_signals(
     if llm_key_harvest_hits >= 1:
         reasons.add("llm_api_key_harvesting")
     if (
-        len(cloud_services_seen) >= 5
-        and cloud_api_event_count >= 5
+        len(cloud_programmatic_services_seen) >= 5
+        and cloud_programmatic_api_count >= 5
         and span_seconds <= 120.0
-        and bool(cloud_services_seen & CLOUD_HIGH_VALUE_SERVICES)
+        and bool(cloud_programmatic_services_seen & CLOUD_HIGH_VALUE_SERVICES)
         and not cloud_is_iac_automation
         and _is_valid_ip_address(source_host)
     ):
         reasons.add("cloud_stolen_key_multi_service_enum")
-        indicators.add("cloud_services_enum:" + ",".join(sorted(cloud_services_seen)))
+        indicators.add("cloud_services_enum:" + ",".join(sorted(cloud_programmatic_services_seen)))
     if (
         cloud_ssm_sendcmd_hits >= 1
         or (
@@ -2666,15 +2697,15 @@ def _inspect_window_signals(
             and (
                 cloud_userdata_hits >= 3
                 or (cloud_ssm_decrypt_hits >= 3 and span_seconds <= 30.0)
-                or (cloud_api_event_count >= 10 and span_seconds <= 2.0)
+                or (cloud_programmatic_api_count >= 10 and span_seconds <= 2.0)
             )
         )
     ):
         reasons.add("cloud_ec2_userdata_or_ssm_burst")
         if cloud_userdata_hits >= 3:
             indicators.add(f"ec2_userdata_burst:{cloud_userdata_hits}")
-        if cloud_api_event_count >= 10 and span_seconds <= 2.0:
-            indicators.add(f"subsecond_cloud_api_burst:{cloud_api_event_count}_in_{span_seconds:.2f}s")
+        if cloud_programmatic_api_count >= 10 and span_seconds <= 2.0:
+            indicators.add(f"subsecond_cloud_api_burst:{cloud_programmatic_api_count}_in_{span_seconds:.2f}s")
     if cloud_ec2_role_external_sensitive:
         reasons.add("cloud_ec2_role_external_replay")
     if (saw_graphql_introspection and post_introspection_api_hits >= 2) or len(ai_mcp_discovery_paths) >= 2:

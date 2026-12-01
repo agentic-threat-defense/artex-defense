@@ -1,8 +1,9 @@
 """Regression tests for real-world false-positive hygiene and native Zeek ASCII TSV parsing.
 
 Each test locks down an empirical false positive or parser gap discovered while benchmarking
-`artex-hunt scan` untouched against 309,171 uncurated public production & enterprise events
-(Elastic Nginx/Apache access logs + Brimdata WRCCDC Zeek http/ssl/dns logs).
+`artex-hunt scan` untouched against 615,169 uncurated public production & enterprise events
+(Elastic Nginx/Apache access logs, Brimdata WRCCDC Zeek http/ssl/dns logs, flaws.cloud CloudTrail,
+and OTRF Windows Sysmon logs).
 """
 
 from __future__ import annotations
@@ -214,3 +215,95 @@ def test_raw_dns_and_ssl_browsing_bursts_do_not_trigger_think_act_bimodal(tmp_pa
     cands = scan_telemetry_file(ssl_path)
     assert all("think_act_bimodal_cadence" not in c.reasons for c in cands)
     assert all(c.alert_tier != "alert" for c in cands)
+
+
+def test_aws_web_console_hydration_and_nosuch_errors_produce_zero_alerts_while_spoofed_akia_still_alerts(
+    tmp_path: Path,
+) -> None:
+    # 1. Benign interactive AWS Web Console session (ASIA... + sessionContext + NoSuchEntity/NotFound/InvalidParam) -> 0 alerts
+    console_records = []
+    specs = [
+        ("iam.amazonaws.com", "GetAccountPasswordPolicy", "console.amazonaws.com", "NoSuchEntityException"),
+        ("iam.amazonaws.com", "GetAccountSummary", "console.amazonaws.com", None),
+        ("s3.amazonaws.com", "GetBucketReplication", "[aws-internal/3]", "ReplicationConfigurationNotFoundError"),
+        ("s3.amazonaws.com", "GetBucketPolicy", "[S3Console/0.4]", "NoSuchBucketPolicy"),
+        ("s3.amazonaws.com", "GetBucketTagging", "[S3Console/0.4]", "NoSuchTagSet"),
+        ("ec2.amazonaws.com", "DescribeInstances", "console.ec2.amazonaws.com", None),
+        ("ec2.amazonaws.com", "DescribeVolumes", "console.ec2.amazonaws.com", None),
+        ("ec2.amazonaws.com", "DescribeSnapshots", "console.ec2.amazonaws.com", None),
+        ("ec2.amazonaws.com", "DescribeAvailabilityZones", "console.ec2.amazonaws.com", None),
+        ("lambda.amazonaws.com", "ListFunctions20150331", "console.amazonaws.com", None),
+        ("kms.amazonaws.com", "ListAliases", "console.amazonaws.com", None),
+        ("cloudtrail.amazonaws.com", "DescribeTrails", "console.amazonaws.com", None),
+        ("ec2.amazonaws.com", "CreateSecurityGroup", "console.ec2.amazonaws.com", "Client.InvalidParameterValue"),
+    ]
+    for src, name, ua, err in specs:
+        rec = {
+            "eventTime": "2026-12-01T05:00:00Z",
+            "eventSource": src,
+            "eventName": name,
+            "sourceIPAddress": "198.51.100.88",
+            "userAgent": ua,
+            "userIdentity": {
+                "type": "Root",
+                "arn": "arn:aws:iam::111122223333:root",
+                "accessKeyId": "ASIAEXAMPLECONSOLEKEY",
+                "sessionContext": {"attributes": {"mfaAuthenticated": "true", "creationDate": "2026-12-01T04:55:00Z"}},
+            },
+        }
+        if err:
+            rec["errorCode"] = err
+        console_records.append(rec)
+    benign_ct = tmp_path / "benign_aws_console.json"
+    benign_ct.write_text(json.dumps({"Records": console_records}), encoding="utf-8")
+
+    parsed_ct = parse_auto(benign_ct)
+    assert parsed_ct[0]["status_code"] == 404  # NoSuchEntityException -> 404, NOT 403
+    assert parsed_ct[2]["status_code"] == 404  # ReplicationConfigurationNotFoundError -> 404, NOT 403
+    assert parsed_ct[-1]["status_code"] == 400  # Client.InvalidParameterValue -> 400, NOT 403
+
+    console_cands = scan_telemetry_file(benign_ct)
+    assert all(c.alert_tier != "alert" for c in console_cands), f"Unexpected AWS Console alerts: {console_cands}"
+    for banned in (
+        "cloud_ec2_userdata_or_ssm_burst",
+        "cloud_stolen_key_multi_service_enum",
+        "cloud_secret_search_or_dryrun_burst",
+        "ua_diversity_on_errors",
+    ):
+        assert all(banned not in c.reasons for c in console_cands), f"FP reason {banned} fired on AWS Console"
+
+    # 2. Anti-evasion TP: Stolen static AKIA key spoofing `User-Agent: console.amazonaws.com` -> STILL CAUGHT!
+    spoof_records = []
+    for src, name in [
+        ("sts.amazonaws.com", "GetCallerIdentity"),
+        ("iam.amazonaws.com", "ListUsers"),
+        ("iam.amazonaws.com", "ListRoles"),
+        ("s3.amazonaws.com", "ListBuckets"),
+        ("ec2.amazonaws.com", "DescribeInstances"),
+        ("ec2.amazonaws.com", "DescribeSnapshots"),
+        ("secretsmanager.amazonaws.com", "ListSecrets"),
+        ("kms.amazonaws.com", "ListKeys"),
+        ("lambda.amazonaws.com", "ListFunctions"),
+        ("ssm.amazonaws.com", "DescribeParameters"),
+    ]:
+        spoof_records.append(
+            {
+                "eventTime": "2026-12-01T05:10:00Z",
+                "eventSource": src,
+                "eventName": name,
+                "sourceIPAddress": "203.0.113.99",
+                "userAgent": "console.amazonaws.com",
+                "userIdentity": {
+                    "type": "IAMUser",
+                    "arn": "arn:aws:iam::111122223333:user/ci-deployer",
+                    "accessKeyId": "AKIASTOLENSTATICKEY99",
+                },
+            }
+        )
+    spoof_ct = tmp_path / "spoofed_akia_console_ua_tp.json"
+    spoof_ct.write_text(json.dumps({"Records": spoof_records}), encoding="utf-8")
+    spoof_cands = scan_telemetry_file(spoof_ct)
+    spoof_reasons = {r for c in spoof_cands for r in c.reasons}
+    assert "cloud_stolen_key_multi_service_enum" in spoof_reasons
+    assert "cloud_ec2_userdata_or_ssm_burst" in spoof_reasons
+    assert any(c.alert_tier == "alert" for c in spoof_cands)
