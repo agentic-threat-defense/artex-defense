@@ -1354,8 +1354,192 @@ def parse_web_access_log(lines: list[str]) -> list[dict[str, Any]]:
     return events
 
 
+def parse_zeek_tsv_log(lines: list[str]) -> list[dict[str, Any]]:
+    """Parse standard Zeek ASCII TSV logs (`#separator \\x09`, `#fields ...`, `#path http|ssl|dns|conn|notice`)."""
+    sep = "\t"
+    unset_field = "-"
+    empty_field = "(empty)"
+    fields: list[str] = []
+    zeek_path = ""
+    events: list[dict[str, Any]] = []
+
+    def _clean(val: str) -> str:
+        return "" if val in {unset_field, empty_field} else val
+
+    def _to_int(val: str) -> int | None:
+        cleaned = _clean(val)
+        if not cleaned:
+            return None
+        try:
+            return int(float(cleaned))
+        except ValueError:
+            return None
+
+    for raw_line in lines:
+        if not raw_line:
+            continue
+        if raw_line.startswith("#"):
+            if raw_line.startswith("#separator "):
+                raw_sep = raw_line[len("#separator "):].strip()
+                if raw_sep == r"\x09":
+                    sep = "\t"
+                elif raw_sep.startswith(r"\x") and len(raw_sep) == 4:
+                    try:
+                        sep = chr(int(raw_sep[2:], 16))
+                    except ValueError:
+                        sep = "\t"
+                elif raw_sep:
+                    sep = raw_sep
+            elif raw_line.startswith("#unset_field"):
+                parts = raw_line.split(sep, 1)
+                if len(parts) == 2:
+                    unset_field = parts[1].strip()
+            elif raw_line.startswith("#empty_field"):
+                parts = raw_line.split(sep, 1)
+                if len(parts) == 2:
+                    empty_field = parts[1].strip()
+            elif raw_line.startswith("#path"):
+                parts = raw_line.split(sep, 1)
+                if len(parts) == 2:
+                    zeek_path = parts[1].strip().lower()
+            elif raw_line.startswith("#fields"):
+                parts = raw_line.split(sep)
+                if len(parts) > 1:
+                    fields = [f.strip() for f in parts[1:]]
+            continue
+
+        if not fields:
+            continue
+        cols = raw_line.split(sep)
+        if len(cols) < len(fields):
+            continue
+        row = dict(zip(fields, cols))
+        ts_val = _clean(row.get("ts", ""))
+        if not ts_val:
+            continue
+        try:
+            ts = parse_timestamp(float(ts_val))
+        except ValueError:
+            try:
+                ts = parse_timestamp(ts_val)
+            except ValueError:
+                continue
+
+        src_ip = _clean(row.get("id.orig_h", "")) or _clean(row.get("src", "")) or "unknown"
+        resp_ip = _clean(row.get("id.resp_h", ""))
+        resp_port = _to_int(row.get("id.resp_p", ""))
+
+        if zeek_path == "http" or ("uri" in row and "method" in row):
+            host = _clean(row.get("host", "")) or resp_ip
+            uri = _clean(row.get("uri", ""))
+            method = _clean(row.get("method", ""))
+            ua = _clean(row.get("user_agent", ""))
+            status = _to_int(row.get("status_code", ""))
+            b_out = _to_int(row.get("request_body_len", ""))
+            b_in = _to_int(row.get("response_body_len", ""))
+            actor = _clean(row.get("username", "")) or src_ip
+            events.append(
+                _make_event(
+                    ts=ts,
+                    source_host=src_ip,
+                    actor=actor,
+                    event_type="http",
+                    surface="web_portal",
+                    appliance="zeek_http",
+                    dest_host=host,
+                    dest_port=resp_port,
+                    http_method=method,
+                    http_path=uri,
+                    user_agent=ua,
+                    ja4=_clean(row.get("ja4", "")),
+                    ja4h=_clean(row.get("ja4h", "")),
+                    bytes_out=b_out,
+                    bytes_in=b_in,
+                    status_code=status,
+                    action="http_request",
+                    raw={"zeek_path": zeek_path or "http", "uid": _clean(row.get("uid", ""))},
+                )
+            )
+        elif zeek_path == "dns" or "query" in row:
+            qname = _clean(row.get("query", "")) or resp_ip
+            events.append(
+                _make_event(
+                    ts=ts,
+                    source_host=src_ip,
+                    actor=src_ip,
+                    event_type="dns",
+                    surface="network",
+                    appliance="zeek_dns",
+                    dest_host=qname,
+                    dest_port=resp_port or 53,
+                    action=_clean(row.get("qtype_name", "")) or "dns_query",
+                    raw={"zeek_path": zeek_path or "dns", "rcode_name": _clean(row.get("rcode_name", ""))},
+                )
+            )
+        elif zeek_path == "ssl" or "server_name" in row:
+            sni = _clean(row.get("server_name", "")) or resp_ip
+            events.append(
+                _make_event(
+                    ts=ts,
+                    source_host=src_ip,
+                    actor=src_ip,
+                    event_type="network",
+                    surface="network",
+                    appliance="zeek_ssl",
+                    dest_host=sni,
+                    dest_port=resp_port or 443,
+                    ja4=_clean(row.get("ja4", "")),
+                    action="tls_handshake",
+                    raw={"zeek_path": zeek_path or "ssl", "version": _clean(row.get("version", ""))},
+                )
+            )
+        elif zeek_path == "notice" or "note" in row:
+            note = _clean(row.get("note", "")) or "zeek_notice"
+            msg = _clean(row.get("msg", ""))
+            events.append(
+                _make_event(
+                    ts=ts,
+                    source_host=src_ip,
+                    actor=src_ip,
+                    event_type="alert",
+                    surface="network",
+                    appliance="zeek_notice",
+                    dest_host=resp_ip,
+                    dest_port=resp_port,
+                    command_line=msg,
+                    action=note,
+                    raw={"zeek_path": "notice", "sub": _clean(row.get("sub", ""))},
+                )
+            )
+        else:
+            b_out = _to_int(row.get("orig_bytes", ""))
+            b_in = _to_int(row.get("resp_bytes", ""))
+            events.append(
+                _make_event(
+                    ts=ts,
+                    source_host=src_ip,
+                    actor=src_ip,
+                    event_type="network",
+                    surface="network",
+                    appliance=f"zeek_{zeek_path or 'conn'}",
+                    dest_host=resp_ip,
+                    dest_port=resp_port,
+                    bytes_out=b_out,
+                    bytes_in=b_in,
+                    action=_clean(row.get("service", "")) or _clean(row.get("proto", "")) or "conn",
+                    raw={"zeek_path": zeek_path or "conn", "conn_state": _clean(row.get("conn_state", ""))},
+                )
+            )
+    return events
+
+
 def detect_log_format(lines: list[str]) -> str:
     """Heuristically identify the log format from the first non-empty lines."""
+    header_head = [ln.strip() for ln in lines[:15] if ln.strip()]
+    if any(ln.startswith("#separator ") for ln in header_head) and any(
+        ln.startswith("#fields") for ln in header_head
+    ):
+        return "zeek_tsv"
     sample = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#")][:10]
     if not sample:
         return "jsonl"
@@ -1384,6 +1568,8 @@ def parse_auto(file_path: str | Path, fmt: str = "auto") -> list[dict[str, Any]]
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     chosen = detect_log_format(lines) if fmt == "auto" else fmt
 
+    if chosen == "zeek_tsv":
+        return parse_zeek_tsv_log(lines)
     if chosen == "cisco_asa_ftd":
         return parse_cisco_asa_ftd_syslog(lines)
     if chosen == "citrix_netscaler":

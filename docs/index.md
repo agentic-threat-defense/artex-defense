@@ -65,4 +65,4 @@ python3 -m venv .venv
 ## Scope & Provenance
 
 - **Workbench vs. Live Production:** `artex-defense` is an offline detection-engineering workbench and single-case triage kit. In live SOC environments, deploy the compiled SIEM/XDR/network rules with per-entity rolling baselines rather than piping raw firehoses through a standalone CLI/LLM.
-- **Verification & Governance:** Review the [Blind Stress-Test Log](blind_stress_test_log.md), [Adversarial Review Board](ADVERSARIAL_REVIEW_BOARD.md), [Roadmap](ROADMAP.md), and [References & Acknowledgments](REFERENCES_AND_ACKNOWLEDGMENTS.md).
+- **Verification & Governance:** Review the [Real-World Uncurated Benchmark (309k Events)](real_world_benign_benchmark.md), [Blind Stress-Test Log](blind_stress_test_log.md), [Adversarial Review Board](ADVERSARIAL_REVIEW_BOARD.md), [Roadmap](ROADMAP.md), and [References & Acknowledgments](REFERENCES_AND_ACKNOWLEDGMENTS.md).

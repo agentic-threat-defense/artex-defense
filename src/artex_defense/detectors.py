@@ -414,7 +414,12 @@ EDGE_PROBE_PATH_RE = re.compile(
 )
 
 SENSITIVE_WEB_PIVOT_RE = re.compile(
-    r"(/\.env(?![._-]?(?:example|sample|template|dist)\b)|/admin|/config|/debug|/secrets|/export|/backup|/\.git|/shell\.php|/cmd\.jsp|/api/v\d+/(?:secrets|export|users|token))",
+    r"(/\.env(?![._-]?(?:example|sample|template|dist)\b)(?:/|$)"
+    r"|/(?:admin|config|debug|secrets|export|backup)"
+    r"(?:/|$|\.(?:json|ya?ml|ini|conf|cfg|php\d?|jsp|aspx?|sql|bak|zip|tar|gz)$)"
+    r"|/\.git(?:/|$)"
+    r"|/shell\.php(?:/|$)|/cmd\.jsp(?:/|$)"
+    r"|/api/v\d+/(?:secrets|export|users|token)(?:/|$))",
     re.IGNORECASE,
 )
 
@@ -957,9 +962,21 @@ def _find_wildcard_dns_ssrf_evasion_in_http_path(ev_path: str, *, surface: str =
     return _find_wildcard_dns_ssrf_evasion(ev_path, imds_only=imds_only_for_path)
 UPLOAD_WEBSHELL_PATH_RE = re.compile(
     r"/(?:uploads?|media|attachments|files|static/uploads|sites/default/files|wp-content/uploads)/"
-    r"(?:[^?\s]+/)*(?:\.htaccess|[^?\s]+\.(?:php\d?|phtml|phar|pht|shtml|jsp|jspx|asp|aspx|ashx|sh|py|pl|cgi))\b",
+    r"(?:[^?\s]+/)*(?:\.htaccess|[^?\s]+\.(?:php\d?|phtml|phar|pht|shtml|jsp|jspx|asp|aspx|ashx|cgi))\b",
     re.IGNORECASE,
 )
+# Non-web-executed scripts (.sh/.py/.pl) under upload/files paths only indicate webshell staging when
+# written via POST/PUT, invoked with exec query params, or dropped under CMS upload directories (not plain GET /files/*.py).
+UPLOAD_SCRIPT_PATH_RE = re.compile(
+    r"/(?:uploads?|media|attachments|files|static/uploads|sites/default/files|wp-content/uploads)/"
+    r"(?:[^?\s]+/)*[^?\s]+\.(?:sh|py|pl)\b",
+    re.IGNORECASE,
+)
+CMS_UPLOAD_DIR_RE = re.compile(
+    r"/(?:uploads?|attachments|static/uploads|sites/default/files|wp-content/uploads)/",
+    re.IGNORECASE,
+)
+WEBSHELL_EXEC_QUERY_RE = re.compile(r"[?&](?:cmd|c|exec|run|shell|command)=", re.IGNORECASE)
 
 # Generalized DLL sideloading outside standard install paths + adjacent config.bin (relocated browser/app hosts)
 SIDELOAD_HOST_BIN_RE = re.compile(
@@ -1995,10 +2012,24 @@ def _inspect_window_signals(
 
     timestamps: list[float] = []
     think_act_timestamps: list[float] = []
+    think_act_targets: set[str] = set()
+    saw_non_asset_http_write = False
+    non_asset_error_targets: set[str] = set()
+    error_ua_base_families: set[str] = set()
     last_endpoint_ts: float | None = None
     last_recon_norm_seen: dict[str, tuple[float, bool]] = {}
 
     for ev in events:
+        _ev_path_raw = str(ev.get("http_path") or "")
+        _ev_path_base_pre = _ev_path_raw.split("?", 1)[0] if _ev_path_raw else ""
+        _is_static_http_asset = bool(_ev_path_base_pre and STATIC_ASSET_PATH_RE.search(_ev_path_base_pre))
+        if (
+            _ev_path_base_pre
+            and not _is_static_http_asset
+            and str(ev.get("http_method") or "").upper() in {"POST", "PUT", "PATCH", "DELETE"}
+            and not READONLY_POST_PATH_RE.search(_ev_path_base_pre)
+        ):
+            saw_non_asset_http_write = True
         if ev.get("ts_epoch") is not None:
             ev_ts = float(ev["ts_epoch"])
             timestamps.append(ev_ts)
@@ -2008,8 +2039,15 @@ def _inspect_window_signals(
                 if last_endpoint_ts is None or (ev_ts - last_endpoint_ts) > 0.015:
                     think_act_timestamps.append(ev_ts)
                     last_endpoint_ts = ev_ts
-            else:
+                    tgt = _normalize_shell_cmd(str(ev.get("command_line") or ev.get("process") or ""))[:64]
+                    if tgt:
+                        think_act_targets.add(f"proc:{tgt}")
+            elif not _is_static_http_asset:
                 think_act_timestamps.append(ev_ts)
+                if _ev_path_base_pre:
+                    think_act_targets.add(f"http:{ev.get('dest_host') or ''}:{_ev_path_base_pre}")
+                elif ev.get("dest_host") or ev.get("action"):
+                    think_act_targets.add(f"{ev.get('event_type') or ''}:{ev.get('dest_host') or ''}:{ev.get('action') or ''}")
         if ev.get("surface") and ev["surface"] != "unknown":
             surfaces[ev["surface"]] += 1
         if ev.get("appliance"):
@@ -2095,7 +2133,17 @@ def _inspect_window_signals(
         if wildcard_ssrf:
             reasons.add("web_ssrf_or_upload_webshell")
             indicators.add(f"web_ssrf_wildcard_dns:{wildcard_ssrf[:80]}")
-        if ev_path and UPLOAD_WEBSHELL_PATH_RE.search(ev_path):
+        if ev_path and (
+            UPLOAD_WEBSHELL_PATH_RE.search(ev_path)
+            or (
+                UPLOAD_SCRIPT_PATH_RE.search(ev_path)
+                and (
+                    str(ev.get("http_method") or "").upper() in {"POST", "PUT", "PATCH"}
+                    or bool(WEBSHELL_EXEC_QUERY_RE.search(ev_path))
+                    or bool(CMS_UPLOAD_DIR_RE.search(ev_path))
+                )
+            )
+        ):
             reasons.add("web_ssrf_or_upload_webshell")
             indicators.add(f"upload_webshell:{ev_path[:80]}")
         if JWT_ALG_NONE_RE.search(searchable):
@@ -2295,12 +2343,21 @@ def _inspect_window_signals(
             if not (ev_path_base and STATIC_ASSET_PATH_RE.search(ev_path_base)):
                 saw_non_asset_4xx = True
                 non_asset_error_count += 1
+                if ev_path_base:
+                    non_asset_error_targets.add(f"{ev.get('dest_host') or ''}:{ev_path_base}")
                 if ev.get("surface") in {"web_portal", "edge_appliance"} or ev_path:
                     non_asset_error_codes.add(int(status))
                 if ua_family:
                     error_ua_families.add(ua_family)
-            if ua_raw:
+            if ua_raw and ua_raw != "-":
                 error_uas.add(ua_raw)
+                # Normalize UA to client product family so minor patch bumps behind a corporate NAT
+                # (e.g., Debian APT-HTTP/1.3 (0.8.16~ubuntu10.16 vs .17 vs .22)) do not look like UA rotation.
+                ua_base = ua_family if ua_family else re.sub(r"\([^)]*\)", "", ua_raw).strip()
+                ua_base = re.sub(r"/[\d._~+-]+", "", ua_base).strip().lower()
+                ua_base = re.sub(r"\s+", " ", ua_base)[:48]
+                if ua_base:
+                    error_ua_base_families.add(ua_base)
         elif (
             saw_non_asset_4xx
             and status is not None
@@ -2648,7 +2705,9 @@ def _inspect_window_signals(
             indicators.add("cloud_secret_read_after_denials:true")
 
     # Multi-UA rotation on 4xx errors from a single source (Theori / ThreatDefence signal)
-    if len(error_uas) >= 3:
+    # Require >=3 distinct UA product families (blocks NAT minor-patch drift like APT-HTTP 10.16/.17/.22 on 1 URL)
+    # OR >=5 raw UA mutations across >=2 distinct non-asset error endpoints (catches same-family Chrome build fuzzers).
+    if len(error_ua_base_families) >= 3 or (len(error_uas) >= 5 and len(non_asset_error_targets) >= 2):
         reasons.add("ua_diversity_on_errors")
         indicators.add(f"distinct_error_uas:{len(error_uas)}")
 
@@ -2736,8 +2795,25 @@ def _inspect_window_signals(
         reasons.add("write_then_readback_verification")
 
     # Bimodal LLM Think-Act cadence (Unit 42 / Theori)
+    # Scope strictly to HTTP/API (`web_portal`) and endpoint process timelines — NEVER raw DNS/TLS connection logs
+    # (where normal browser page loads open bursts of DNS/TLS connections separated by 20-60s reading pauses).
+    # For `web_portal` HTTP, require >=3 distinct non-asset endpoints AND either substantive error ratio (>=5% with
+    # >=2 errors) or a mutating HTTP write (blocks IE autocomplete, RSS/search crawlers, and 2-URL APT mirrors).
     think_act_cycles = _count_think_act_cycles(think_act_timestamps)
-    if think_act_cycles >= 1:
+    primary_surface_pre = surfaces.most_common(1)[0][0] if surfaces else "unknown"
+    non_asset_http_count = len(think_act_timestamps)
+    non_asset_err_ratio = (non_asset_error_count / non_asset_http_count) if non_asset_http_count else 0.0
+    if primary_surface_pre == "web_portal":
+        think_act_ok = (
+            think_act_cycles >= 1
+            and len(think_act_targets) >= 3
+            and ((non_asset_error_count >= 2 and non_asset_err_ratio >= 0.05) or saw_non_asset_http_write)
+        )
+    elif primary_surface_pre == "endpoint":
+        think_act_ok = think_act_cycles >= 1 and len(think_act_targets) >= 2
+    else:
+        think_act_ok = False
+    if think_act_ok:
         reasons.add("think_act_bimodal_cadence")
         indicators.add(f"think_act_cycles:{think_act_cycles}")
 
@@ -3069,19 +3145,57 @@ def scan_telemetry_file(
         )
 
         # General behavioral cadence detections (suppressed only for operator-allowlisted scanner IPs/CIDRs
-        # or single-path broken retry loops — never by attacker-spoofable User-Agent strings)
+        # or single-path broken retry loops — never by attacker-spoofable User-Agent strings).
+        # For HTTP web_portal windows, exclude static page assets (.png/.jpg/.css/.js/.woff/.ico) so normal
+        # browser page loads do not trigger machine_speed_burst or low_jitter_programmatic_cadence.
         is_auth_scanner = _is_allowlisted_scanner_ip(source_host, authorized_scanner_ips)
-        if event_count >= burst_event_threshold and not is_auth_scanner and (unique_targets >= 2 or reasons):
-            if mean_interval is not None and mean_interval <= 3.0:
+        cad_count = int(event_count)
+        cad_targets = int(unique_targets)
+        cad_mean = float(mean_interval) if mean_interval is not None else None
+        cad_std = float(stddev_interval) if stddev_interval is not None else None
+        cad_errors = int(error_count)
+        cad_err_ratio = err_ratio
+        if primary_surface == "web_portal" and all(ev.get("http_path") for ev in window_events):
+            na_events = [
+                ev
+                for ev in window_events
+                if not STATIC_ASSET_PATH_RE.search(str(ev.get("http_path") or "").split("?", 1)[0])
+            ]
+            cad_count = len(na_events)
+            cad_targets = len({
+                f"{ev.get('dest_host') or ''}|{str(ev.get('http_path') or '').split('?', 1)[0]}"
+                for ev in na_events
+            })
+            na_ts = sorted(float(ev["ts_epoch"]) for ev in na_events if ev.get("ts_epoch") is not None)
+            if len(na_ts) >= 2:
+                na_gaps = [na_ts[i] - na_ts[i - 1] for i in range(1, len(na_ts))]
+                cad_mean = sum(na_gaps) / len(na_gaps)
+                if len(na_gaps) >= 2:
+                    var = sum((g - cad_mean) ** 2 for g in na_gaps) / (len(na_gaps) - 1)
+                    cad_std = var ** 0.5
+                else:
+                    cad_std = None
+            else:
+                cad_mean = None
+                cad_std = None
+            cad_errors = sum(
+                1
+                for ev in na_events
+                if ev.get("status_code") is not None and int(ev["status_code"]) >= 400
+            )
+            cad_err_ratio = round((cad_errors / cad_count) if cad_count else 0.0, 3)
+
+        if cad_count >= burst_event_threshold and not is_auth_scanner and (cad_targets >= 2 or reasons):
+            if cad_mean is not None and cad_mean <= 3.0:
                 reasons.append("machine_speed_burst")
             if (
-                stddev_interval is not None
-                and mean_interval is not None
-                and mean_interval <= 5.0
-                and stddev_interval <= low_jitter_stddev_threshold
+                cad_std is not None
+                and cad_mean is not None
+                and cad_mean <= 5.0
+                and cad_std <= low_jitter_stddev_threshold
             ):
                 reasons.append("low_jitter_programmatic_cadence")
-            if err_ratio >= error_retry_ratio_threshold and error_count >= 3:
+            if cad_err_ratio >= error_retry_ratio_threshold and cad_errors >= 3:
                 reasons.append("automated_error_retry_loop")
 
         reasons = sorted(set(reasons))
