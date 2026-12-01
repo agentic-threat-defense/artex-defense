@@ -19,7 +19,11 @@ Runs **real Suricata 7**, **real Zeek LTS**, **real YARA**, **real Nginx**, and 
 ## Quick Start
 
 ```bash
+# Standard multi-sensor purple-team range (Suricata 7, Zeek LTS, YARA, Tenable .audit, Nginx)
 bash lab/docker-range/run-range.sh
+
+# Live isolated real-Chromium / Playwright wire-capture & durable-pillar validation
+bash lab/docker-range/run-chromium-test.sh
 ```
 
 After the run finishes, inspect the real sensor outputs under `lab/docker-range/out/` (gitignored):

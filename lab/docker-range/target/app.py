@@ -246,6 +246,10 @@ class MockTargetHandler(BaseHTTPRequestHandler):
             return
         self._send(404, b'{"error":"not_found"}')
 
+    def do_DELETE(self) -> None:
+        _ = self._read_body()
+        self._send(405, b'{"error":"method_not_allowed"}')
+
     def do_POST(self) -> None:
         body = self._read_body()
         path = self.path.split("?", 1)[0]
