@@ -162,7 +162,19 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
     assert "in(RemotePort, values=[8787, 8788, 8790, 8890, 18899])" in cql
     assert 'in(#event_simpleName, values=["DnsRequest", "DnsLookup"])' in cql
     assert 'in(#event_simpleName, values=["PeFileWritten", "NewExecutableWritten", "ElfFileWritten", "FileWritten"])' in cql
-    assert "ContextBaseFileName=/^ZSA/i" in cql, "CrowdStrike CQL must exclude Zscaler Client Connector on TCP 8890"
+    assert "ContextBaseFileName=/^(ZSA|Zscaler)/i" in cql, "CrowdStrike CQL must exclude Zscaler Client Connector on TCP 8890"
+    assert '"100.64.0.0/10"' in cql, "CrowdStrike CQL T2-A must exclude RFC 6598 CGNAT (Zscaler ZPA synthetic IPs)"
+    assert "collect([ContextProcessId]" in cql and "collect([TargetProcessId]" in cql, (
+        "CrowdStrike CQL must expose ContextProcessId/TargetProcessId for ProcessRollup2 pivots"
+    )
+    assert "VanDyke\\s+Software[\\/\\\\]VShell" in cql, "CrowdStrike CQL T1-B must exclude commercial VanDyke Software VShell"
+    assert "\\bbloodhound\\b" not in _tier1_query_code(cql), (
+        "CrowdStrike CQL T1-B must not match bare English word bloodhound; scope to collector CLI/binary"
+    )
+    assert "get-service" not in _tier1_query_code(cql).lower() and "// T2-H." in cql, (
+        "Routine EDR health checks (Get-Service WinDefend / systemctl status falcon-sensor) belong in Tier 2 LFO T2-H"
+    )
+    assert "(?<oast_root>" in cql, "CrowdStrike CQL T2-B must roll up random OAST nonces by base oast_root"
     assert "metadata\\.google\\.internal" in cql, "CrowdStrike CQL Query T2-C must exclude routine GCP metadata checks"
     assert "sort(hits, order=asc)" in cql, "CrowdStrike CQL hunts must use LFO ascending sort to avoid 200-row cap"
     assert "not ComputerName=/" in cql
