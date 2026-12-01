@@ -176,6 +176,9 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
     )
     assert "(?<oast_root>" in cql, "CrowdStrike CQL T2-B must roll up random OAST nonces by base oast_root"
     assert "(?<target_root>" in cql, "CrowdStrike CQL T2-E must roll up wildcard DNS subdomains by target_root"
+    assert 'aid_master_main.csv' in cql and 'values=["2", "3", "Server", "Domain Controller"]' in cql, (
+        "CrowdStrike CQL T2-E1/T2-F must scope Server/DC hosts via Falcon aid_master_main.csv ProductType (2=DC, 3=Server)"
+    )
     assert "Tanium\\s*Client[\\/\\\\]extensions[\\/\\\\]comply" in cql, (
         "CrowdStrike CQL T2-C/T2-D2 must exclude Tanium Comply CIS audit runtime_support temp scripts"
     )

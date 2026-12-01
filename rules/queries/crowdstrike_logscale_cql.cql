@@ -148,27 +148,40 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
-// T2-E. Server / DMZ Commercial LLM API & Wildcard-IP DNS Lookups (Baseline Required — Rolled Up by Base Domain)
-//       (Recommended: enrich via Falcon aid_master lookup for ProductType="Server" / "Domain Controller"
-//        rather than relying solely on ComputerName prefixes; tune the exclusion regex to your naming scheme.
-//        Rolls random wildcard subdomains like *.nip.io / *.sslip.io up by target_root to prevent K8s/dev row explosion.)
+// T2-E1. Server & Domain Controller Commercial LLM API & Wildcard-IP DNS Lookups (Uses Falcon aid_master_main.csv ProductType)
+//        (ProductType 2=Domain Controller, 3=Server; drops all workstations [ProductType=1] automatically regardless of hostname
+//         naming scheme. Optionally append `| $falcon/helper:enrich(field=ProductType)` before groupBy for text labels.
+//         Rolls random wildcard subdomains like *.nip.io / *.sslip.io up by target_root to prevent K8s/dev row explosion.)
 in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | DomainName=/(?:^|\.)(api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|open\.bigmodel\.cn|api\.x\.ai|api\.moonshot\.(cn|ai)|dashscope\.aliyuncs\.com|openrouter\.ai|api\.siliconflow\.cn|sslip\.io|nip\.io|xip\.io|traefik\.me)\.?$/i
-| not ComputerName=/^(DEV-AI-GW-|WKSTN-|LAPTOP-|MACBOOK-|DESKTOP-)/i
+| aid =~ match(file="aid_master_main.csv", field=aid, include=[ProductType], strict=true)
+| in(ProductType, values=["2", "3", "Server", "Domain Controller"])
+| not ComputerName=/^DEV-AI-GW-/i
 | regex("(?<target_root>(?:api\\.anthropic\\.com|api\\.openai\\.com|api\\.deepseek\\.com|open\\.bigmodel\\.cn|api\\.x\\.ai|api\\.moonshot\\.(?:cn|ai)|dashscope\\.aliyuncs\\.com|openrouter\\.ai|api\\.siliconflow\\.cn|sslip\\.io|nip\\.io|xip\\.io|traefik\\.me))\\.?$", field=DomainName, flags=i)
+| default(field=[ContextBaseFileName, ContextProcessId], value="-")
+| groupBy([ComputerName, ProductType, ContextBaseFileName, target_root], function=[count(as=hits), count(field=DomainName, distinct=true, as=unique_fqdns), collect([DomainName], limit=5), collect([ContextProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
+| sort(hits, order=asc)
+
+// T2-E2. High-Risk Unapproved LLM API & Wildcard-IP DNS Lookups (ALL Hosts — Excludes Approved Anthropic/OpenAI/xAI Noise)
+//        (Catches Chinese/unapproved LLM API endpoints & wildcard-IP DNS across workstations AND servers without Claude/OpenAI floods)
+in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
+| DomainName=/(?:^|\.)(api\.deepseek\.com|open\.bigmodel\.cn|api\.moonshot\.(cn|ai)|dashscope\.aliyuncs\.com|openrouter\.ai|api\.siliconflow\.cn|sslip\.io|nip\.io|xip\.io|traefik\.me)\.?$/i
+| regex("(?<target_root>(?:api\\.deepseek\\.com|open\\.bigmodel\\.cn|api\\.moonshot\\.(?:cn|ai)|dashscope\\.aliyuncs\\.com|openrouter\\.ai|api\\.siliconflow\\.cn|sslip\\.io|nip\\.io|xip\\.io|traefik\\.me))\\.?$", field=DomainName, flags=i)
 | default(field=[ContextBaseFileName, ContextProcessId], value="-")
 | groupBy([ComputerName, ContextBaseFileName, target_root], function=[count(as=hits), count(field=DomainName, distinct=true, as=unique_fqdns), collect([DomainName], limit=5), collect([ContextProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
 // T2-F. Server-Scoped Ephemeral Quick Tunnels (`cloudflared tunnel --url`, Temp-Staged `cloudflared`, `devtunnel host`)
-//       (Recommended: enrich via Falcon aid_master lookup for ProductType="Server" / "Domain Controller";
+//       (Uses Falcon aid_master_main.csv ProductType [2=DC, 3=Server] to drop dev-laptop tunnels automatically;
 //        excludes standard `/usr/bin/cloudflared tunnel run <named-tunnel>` ingress daemons; covers Linux & Windows temp dirs)
 #event_simpleName=ProcessRollup2
-| not ComputerName=/^(DEV-AI-GW-|WKSTN-|LAPTOP-|MACBOOK-|DESKTOP-)/i
 | (CommandLine=/\bcloudflared(\.exe)?\s+tunnel\b[^\r\n]{0,160}--url\b/i)
   OR (ImageFileName=/(\/(tmp|dev\/shm|var\/tmp)\/|\\Temp\\)[^\s]*cloudflared/i AND CommandLine=/\btunnel\b/i)
   OR (CommandLine=/\bdevtunnel(\.exe)?\s+host\b/i)
-| groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
+| aid =~ match(file="aid_master_main.csv", field=aid, include=[ProductType], strict=true)
+| in(ProductType, values=["2", "3", "Server", "Domain Controller"])
+| not ComputerName=/^DEV-AI-GW-/i
+| groupBy([ComputerName, ProductType, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
 // T2-G. AI Coding Agent / Harness Spawning Explicit Offensive Pentest Tools
