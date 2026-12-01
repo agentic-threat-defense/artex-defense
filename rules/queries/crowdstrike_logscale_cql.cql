@@ -112,17 +112,19 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
-// T2-D1. Compressed Endpoint Recon & Tri-Cloud CLI Burst (>= 5 Distinct Discovery Binaries in 30s — Windows + Linux Parity)
-//        (Pre-filters on ImageFileName so `--id`/`--hostname` flags on browsers/daemons drop immediately;
-//         counts distinct recon binaries so repeated kubectl/ps loops do not trigger; best on 24h-7d windows)
+// T2-D1. Compressed Post-Exploit & Tri-Cloud Recon Burst (>= 4 Distinct Bins in 30s w/ Identity/AD/Cloud Anchor)
+//        (Drops ultra-noisy passive inventory binaries ps/uname/hostname and requires >= 1 identity/AD/cloud anchor
+//         [whoami/nltest/net-enum/aws/az/gcloud/kubectl] so ServiceNow/Tanium/Splunk/Ansible host discovery drops out;
+//         best on 24h-7d windows for 30s bucket performance)
 #event_simpleName=ProcessRollup2
-| ImageFileName=/[\/\\](whoami|id|uname|hostname|ipconfig|ifconfig|ip|ss|netstat|ps|nltest|net|net1|aws|az|gcloud|kubectl|sc|tasklist)(\.exe)?$/i
+| ImageFileName=/[\/\\](whoami|id|ipconfig|ifconfig|ip|ss|netstat|nltest|net|net1|aws|az|gcloud|kubectl|sc|tasklist)(\.exe)?$/i
 | not (ImageFileName=/[\/\\]net1?(\.exe)?$/i AND NOT CommandLine=/(?i)\b(user|group|localgroup|view|share|accounts|use)\b/)
 | not (ImageFileName=/[\/\\]sc(\.exe)?$/i AND NOT CommandLine=/(?i)\bquery\b/)
 | not (ImageFileName=/[\/\\]ip(\.exe)?$/i AND NOT CommandLine=/(?i)\b(a|addr|address|route|r|link|neigh)\b/)
 | not (ImageFileName=/[\/\\](aws|az|gcloud|kubectl)(\.exe)?$/i AND NOT CommandLine=/(?i)\b(aws(\.exe)?\s+(?:sts|iam)|az(\.exe)?\s+(?:account|ad)|gcloud(\.exe)?\s+(?:auth|iam|secrets)|kubectl(\.exe)?\s+get)\b/)
-| bucket(span=30s, field=[aid, ComputerName], function=[count(as=cmd_count), count(field=ImageFileName, distinct=true, as=unique_bins), collect([ParentBaseFileName], limit=5), collect([CommandLine], limit=10)])
-| unique_bins >= 5
+| case { ImageFileName=/[\/\\](whoami|nltest|net|net1|aws|az|gcloud|kubectl)(\.exe)?$/i | is_anchor:=1; * | is_anchor:=0 }
+| bucket(span=30s, field=[aid, ComputerName], function=[count(as=cmd_count), count(field=ImageFileName, distinct=true, as=unique_bins), sum(is_anchor, as=anchor_hits), collect([ParentBaseFileName], limit=5), collect([CommandLine], limit=10)])
+| unique_bins >= 4 AND anchor_hits >= 1
 | sort(unique_bins, order=desc)
 
 // T2-D2. Single-Shell Chained Multi-Recon Evasion (Catches `bash -c "whoami; id; uname -a; ip a; cat /etc/passwd"` in 1 ProcessRollup2 event)

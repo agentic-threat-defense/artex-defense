@@ -179,8 +179,8 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
     assert "Tanium\\s*Client[\\/\\\\]extensions[\\/\\\\]comply" in cql, (
         "CrowdStrike CQL T2-C/T2-D2 must exclude Tanium Comply CIS audit runtime_support temp scripts"
     )
-    assert "unique_bins >= 5" in cql, (
-        "CrowdStrike CQL T2-D1 must pre-filter by ImageFileName and count distinct recon binaries (unique_bins)"
+    assert "unique_bins >= 4 AND anchor_hits >= 1" in cql, (
+        "CrowdStrike CQL T2-D1 must drop passive ps/uname/hostname noise and require >= 1 identity/AD/cloud anchor"
     )
     assert "metadata\\.google\\.internal" in cql, "CrowdStrike CQL Query T2-C must exclude routine GCP metadata checks"
     assert "sort(hits, order=asc)" in cql, "CrowdStrike CQL hunts must use LFO ascending sort to avoid 200-row cap"
