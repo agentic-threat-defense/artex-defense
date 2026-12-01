@@ -17,8 +17,11 @@
 //   - Routine EDR/AV health checks (Get-Service WinDefend, systemctl status falcon-sensor) are
 //     separated into Tier 2 LFO hunt T2-H (sorted by hosts asc) so fleet monitoring sinks cleanly.
 //   - T2-C scopes all web/app daemons to RCE/staging/recon shell arguments before groupBy so
-//     high-volume benign wrappers (Tenable.sc tar|gzip, ModSecurity hooks, rotatelogs) drop early,
-//     and excludes unchained GCP metadata.google.internal curl/wget & localhost Invoke-WebRequest probes.
+//     high-volume benign wrappers (Tenable.sc tar|gzip, ModSecurity hooks, Tanium Comply Java CIS
+//     checks, JetBrains IDE terminals, rotatelogs) drop early, and excludes unchained GCP
+//     metadata.google.internal curl/wget & localhost Invoke-WebRequest probes.
+//   - T2-D1 & T2-D2 pre-filter on ImageFileName so `--id`/`--hostname` flags on browsers/daemons
+//     drop before aggregation; T2-D1 counts distinct recon binaries (recommended 24h-7d window).
 //   - ContextProcessId / TargetProcessId are included across queries for fast ProcessRollup2 pivots.
 //   - Falcon table() defaults to limit=200; queries below use LFO groupBy or explicit limit=2000.
 // ============================================================================
@@ -93,42 +96,66 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 
 // T2-C. Web Server / Edge / App Runtime Spawning Suspicious Shell Commands (RCE / Webshell / Staging — LFO Fleet Hunt)
 //       (Covers IIS/Nginx/Apache/PHP-FPM/Tomcat/SQL/Ruby2Shell/Java/Node/Ruby; filters to post-exploitation/RCE/staging
-//        arguments before groupBy so high-volume benign wrappers like Tenable.sc tar|gzip, ModSecurity upload hooks, and
-//        rotatelogs drop early; excludes unchained GCP metadata.google.internal curl/wget & localhost Invoke-WebRequest probes)
+//        arguments before groupBy so high-volume benign wrappers like Tenable.sc tar|gzip, ModSecurity upload hooks,
+//        Tanium Comply Java CIS audits, JetBrains IDE terminals, and rotatelogs drop early; excludes unchained GCP
+//        metadata.google.internal curl/wget & localhost Invoke-WebRequest probes)
 #event_simpleName=ProcessRollup2
 | ImageFileName=/[\/\\](cmd\.exe|powershell\.exe|pwsh(\.exe)?|sh|bash)$/i
 | ParentBaseFileName=/^(w3wp\.exe|nginx(\.exe)?|httpd(\.exe)?|apache2|php-fpm|restjavad|tomcat(\.exe)?|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger|java(\.exe)?|node(\.exe)?|ruby(\.exe)?)$/i
+| not (ParentBaseFileName=/^java(\.exe)?$/i AND CommandLine=/Tanium\s*Client[\/\\]extensions[\/\\]comply[\/\\]runtime_support[\/\\]/i)
 | (
-    CommandLine=/(?i)(\bwhoami\b|\bnltest\b|\bsc(\.exe)?\s+query\b|\bnet(\.exe)?\s+(user|group|localgroup)\b|\/etc\/passwd|\bcertutil\b|\bbitsadmin\b|\binvoke-webrequest\b|\biwr\s+https?:|-enc(?:odedcommand)?\s|\bbase64\b|\/dev\/tcp\/|\b(?:nc|ncat|socat)\s|\bmkfifo\b|\b(?:bash|sh)\s+-i\b|\bchmod\s+\+x\b|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s|169\.254\.169\.254|oast\.(?:live|fun|me|pro|site|online)|interact\.sh|dnslog\.cn|webhook\.site)/
+    CommandLine=/(?i)(\bwhoami\b|\bnltest\b|\bsc(\.exe)?\s+query\b|\bnet(\.exe)?\s+(user|group|localgroup)\b|\b(?:cat|head|tail|more|less|grep|awk|sed|cut|base64)\b[^\r\n;&|]{0,120}\/etc\/(?:passwd|shadow)|\bcertutil\b|\bbitsadmin\b|\binvoke-webrequest\b|\biwr\s+https?:|-enc(?:odedcommand)?\s|\bbase64\b|\/dev\/tcp\/|\b(?:nc|ncat|socat)\s|\bmkfifo\b|(?:^|[\s\/])(?:bash|sh)\s+-i\s*(?:>&|2>&1|<&|\|)|\bchmod\s+\+x\b|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s|169\.254\.169\.254|oast\.(?:live|fun|me|pro|site|online)|interact\.sh|dnslog\.cn|webhook\.site)/
     OR CommandLine=/(?:^|[;&|]\s*|-c\s+["']?)\bid(?:\s*["']?\s*$|\s*[;&|]|\s+-[a-zA-Z])/
     OR (CommandLine=/(?i)\b(curl|wget)\s/ AND NOT (CommandLine=/metadata\.google\.internal/i AND NOT CommandLine=/(service-accounts|\/token\b|ssh-keys|kube-env|recursive=true|iam\/security-credentials|;|&&|\|\||\||`|\$\()/i))
   )
-| not (CommandLine=/(?i)invoke-webrequest\s+[^\r\n]*https?:\/\/(127\.0\.0\.1|localhost)[:\/]/ AND NOT CommandLine=/[;&|`]|&&|\|\|/i)
+| not (CommandLine=/(?i)invoke-webrequest\s+[^\r\n;&|]{0,120}https?:\/\/(127\.0\.0\.1|localhost)[:\/]/ AND NOT CommandLine=/[;&|`]|&&|\|\|/i)
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
-// T2-D1. Compressed Endpoint Recon & Tri-Cloud CLI Burst (>= 5 Unique Discovery Cmds in 30s — Windows + Linux Parity)
-//        (Buckets by [aid, ComputerName] because UserName can be empty on raw ProcessRollup2 events)
+// T2-D1. Compressed Endpoint Recon & Tri-Cloud CLI Burst (>= 5 Distinct Discovery Binaries in 30s — Windows + Linux Parity)
+//        (Pre-filters on ImageFileName so `--id`/`--hostname` flags on browsers/daemons drop immediately;
+//         counts distinct recon binaries so repeated kubectl/ps loops do not trigger; best on 24h-7d windows)
 #event_simpleName=ProcessRollup2
-| CommandLine=/(?i)(\b(whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|ps\s+(?:aux|-ef)|nltest|net\s+localgroup|aws\s+sts|az\s+account|gcloud\s+(?:auth|iam|secrets)|kubectl\s+get|sc\s+query|tasklist|get-service)\b|\/etc\/passwd)/
-| bucket(span=30s, field=[aid, ComputerName], function=[count(as=cmd_count), count(field=CommandLine, distinct=true, as=unique_cmds), collect([CommandLine], limit=10)])
-| unique_cmds >= 5
-| sort(unique_cmds, order=desc)
+| ImageFileName=/[\/\\](whoami|id|uname|hostname|ipconfig|ifconfig|ip|ss|netstat|ps|nltest|net|net1|aws|az|gcloud|kubectl|sc|tasklist)(\.exe)?$/i
+| not (ImageFileName=/[\/\\]net1?(\.exe)?$/i AND NOT CommandLine=/(?i)\b(user|group|localgroup|view|share|accounts|use)\b/)
+| not (ImageFileName=/[\/\\]sc(\.exe)?$/i AND NOT CommandLine=/(?i)\bquery\b/)
+| not (ImageFileName=/[\/\\]ip(\.exe)?$/i AND NOT CommandLine=/(?i)\b(a|addr|address|route|r|link|neigh)\b/)
+| not (ImageFileName=/[\/\\](aws|az|gcloud|kubectl)(\.exe)?$/i AND NOT CommandLine=/(?i)\b(aws(\.exe)?\s+(?:sts|iam)|az(\.exe)?\s+(?:account|ad)|gcloud(\.exe)?\s+(?:auth|iam|secrets)|kubectl(\.exe)?\s+get)\b/)
+| bucket(span=30s, field=[aid, ComputerName], function=[count(as=cmd_count), count(field=ImageFileName, distinct=true, as=unique_bins), collect([ParentBaseFileName], limit=5), collect([CommandLine], limit=10)])
+| unique_bins >= 5
+| sort(unique_bins, order=desc)
 
 // T2-D2. Single-Shell Chained Multi-Recon Evasion (Catches `bash -c "whoami; id; uname -a; ip a; cat /etc/passwd"` in 1 ProcessRollup2 event)
+//        (Pre-filters on shell ImageFileName + chaining operator `[;&|]`, excludes Tanium Comply CIS scripts,
+//         and counts >= 3 distinct recon categories via separate O(n) `case` checks — zero `.*` / `[^\r\n]*` backtracking)
 #event_simpleName=ProcessRollup2
-| CommandLine=/(?i)(\b(?:whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|nltest|sc\s+query|gcloud\s+auth)\b|\/etc\/passwd)[^\r\n]*[;&|]+[^\r\n]*(\b(?:whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|nltest|sc\s+query|gcloud\s+auth)\b|\/etc\/passwd)[^\r\n]*[;&|]+[^\r\n]*(\b(?:whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|nltest|sc\s+query|gcloud\s+auth)\b|\/etc\/passwd)/
+| ImageFileName=/[\/\\](cmd|powershell|pwsh|sh|bash|zsh|dash)(\.exe)?$/i
+| CommandLine=/[;&|]/
+| not CommandLine=/Tanium\s*Client[\/\\]extensions[\/\\]comply[\/\\]runtime_support[\/\\]/i
+| CommandLine=/(?i)(whoami|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|\bss\s+-|netstat|nltest|sc\s+query|gcloud\s+auth|\/etc\/passwd)/
+| case { CommandLine=/(?i)(?:^|[\s"';&|])whoami(?:$|[\s"';&|])/ | r1:=1; * | r1:=0 }
+| case { CommandLine=/(?i)(?:^|[\s"';&|])id(?:$|[\s"';&|])/ | r2:=1; * | r2:=0 }
+| case { CommandLine=/(?i)(?:^|[\s"';&|])uname(?:$|[\s"';&|])/ | r3:=1; * | r3:=0 }
+| case { CommandLine=/(?i)(?:^|[\s"';&|])hostname(?:$|[\s"';&|])/ | r4:=1; * | r4:=0 }
+| case { CommandLine=/(?i)(?:^|[\s"';&|])(ipconfig|ifconfig|ip\s+(?:a|addr|route))(?:$|[\s"';&|])/ | r5:=1; * | r5:=0 }
+| case { CommandLine=/(?i)(\bss\s+-[a-zA-Z]+|(?:^|[\s"';&|])netstat(?:$|[\s"';&|]))/ | r6:=1; * | r6:=0 }
+| case { CommandLine=/(?i)(?:^|[\s"';&|])(nltest|sc\s+query|gcloud\s+auth)(?:$|[\s"';&|])/ | r7:=1; * | r7:=0 }
+| case { CommandLine=/\/etc\/passwd/i | r8:=1; * | r8:=0 }
+| recon_hits := r1 + r2 + r3 + r4 + r5 + r6 + r7 + r8
+| recon_hits >= 3
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
-// T2-E. Server / DMZ Commercial LLM API & Wildcard-IP DNS Lookups (Baseline Required)
+// T2-E. Server / DMZ Commercial LLM API & Wildcard-IP DNS Lookups (Baseline Required — Rolled Up by Base Domain)
 //       (Recommended: enrich via Falcon aid_master lookup for ProductType="Server" / "Domain Controller"
-//        rather than relying solely on ComputerName prefixes; tune the exclusion regex to your naming scheme)
+//        rather than relying solely on ComputerName prefixes; tune the exclusion regex to your naming scheme.
+//        Rolls random wildcard subdomains like *.nip.io / *.sslip.io up by target_root to prevent K8s/dev row explosion.)
 in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | DomainName=/(?:^|\.)(api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|open\.bigmodel\.cn|api\.x\.ai|api\.moonshot\.(cn|ai)|dashscope\.aliyuncs\.com|openrouter\.ai|api\.siliconflow\.cn|sslip\.io|nip\.io|xip\.io|traefik\.me)\.?$/i
 | not ComputerName=/^(DEV-AI-GW-|WKSTN-|LAPTOP-|MACBOOK-|DESKTOP-)/i
+| regex("(?<target_root>(?:api\\.anthropic\\.com|api\\.openai\\.com|api\\.deepseek\\.com|open\\.bigmodel\\.cn|api\\.x\\.ai|api\\.moonshot\\.(?:cn|ai)|dashscope\\.aliyuncs\\.com|openrouter\\.ai|api\\.siliconflow\\.cn|sslip\\.io|nip\\.io|xip\\.io|traefik\\.me))\\.?$", field=DomainName, flags=i)
 | default(field=[ContextBaseFileName, ContextProcessId], value="-")
-| groupBy([ComputerName, ContextBaseFileName, DomainName], function=[count(as=hits), collect([ContextProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
+| groupBy([ComputerName, ContextBaseFileName, target_root], function=[count(as=hits), count(field=DomainName, distinct=true, as=unique_fqdns), collect([DomainName], limit=5), collect([ContextProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
 // T2-F. Server-Scoped Ephemeral Quick Tunnels (`cloudflared tunnel --url`, Temp-Staged `cloudflared`, `devtunnel host`)
@@ -136,7 +163,7 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 //        excludes standard `/usr/bin/cloudflared tunnel run <named-tunnel>` ingress daemons; covers Linux & Windows temp dirs)
 #event_simpleName=ProcessRollup2
 | not ComputerName=/^(DEV-AI-GW-|WKSTN-|LAPTOP-|MACBOOK-|DESKTOP-)/i
-| (CommandLine=/\bcloudflared(\.exe)?\s+tunnel\b[^\r\n]*--url\b/i)
+| (CommandLine=/\bcloudflared(\.exe)?\s+tunnel\b[^\r\n]{0,160}--url\b/i)
   OR (ImageFileName=/(\/(tmp|dev\/shm|var\/tmp)\/|\\Temp\\)[^\s]*cloudflared/i AND CommandLine=/\btunnel\b/i)
   OR (CommandLine=/\bdevtunnel(\.exe)?\s+host\b/i)
 | groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
@@ -149,15 +176,16 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | (ParentBaseFileName=/^(claude|codex|opencode|qwen-code|kimi-cli|hermes-agent|agent[-_]zero)(\.exe)?$/i
    OR CommandLine=/(shell-snapshots|claude_code_shell_launcher_script)/i)
 | (ImageFileName=/[\/\\](nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer)(\.exe)?$/i
-   OR CommandLine=/(?:^|[\s;&|'"\/\\])(nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer)(\.exe|\.py|\.rb|\.pl)?(?:\s|$|["';|&])/i
+   OR CommandLine=/(?:^|[\s;&|'"\/\\])(nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound-(?:python|ce)|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer)(\.exe|\.py|\.rb|\.pl)?(?:\s|$|["';|&])/i
    OR CommandLine=/(?:^|[\s"'\/\\])(responder[\/\\]responder\.py|coercer[\/\\]coercer\.py)(?:$|[\s"'])/i)
 | groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
 // T2-H. EDR / AV Sensor Enumeration — LFO Fleet Hunt (Moved from Tier 1 to Separate Fleet Health Checks)
-//       (Fleet-wide monitoring agents checking WinDefend / falcon-sensor collapse into high `hosts` rows
-//        at the bottom; rare 1-host attacker checks from interactive shells or web workers float to the top)
+//       (Pre-filters on service/shell ImageFileName for fast 45d scans; fleet-wide monitoring agents checking
+//        WinDefend / falcon-sensor collapse into high `hosts` rows at the bottom while 1-host attacker checks float to the top)
 #event_simpleName=ProcessRollup2
+| ImageFileName=/[\/\\](sc|powershell|pwsh|cmd|tasklist|systemctl|pgrep|sh|bash)(\.exe)?$/i
 | CommandLine=/(?i)(sc(\.exe)?\s+query|get-service|tasklist|systemctl\s+status|pgrep)/
 | CommandLine=/(?i)(csfalcon|falcon-sensor|crowdstrike|sentinelagent|windefend|cbdefense|sysmon)/
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])

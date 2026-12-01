@@ -175,13 +175,23 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
         "Routine EDR health checks (Get-Service WinDefend / systemctl status falcon-sensor) belong in Tier 2 LFO T2-H"
     )
     assert "(?<oast_root>" in cql, "CrowdStrike CQL T2-B must roll up random OAST nonces by base oast_root"
+    assert "(?<target_root>" in cql, "CrowdStrike CQL T2-E must roll up wildcard DNS subdomains by target_root"
+    assert "Tanium\\s*Client[\\/\\\\]extensions[\\/\\\\]comply" in cql, (
+        "CrowdStrike CQL T2-C/T2-D2 must exclude Tanium Comply CIS audit runtime_support temp scripts"
+    )
+    assert "unique_bins >= 5" in cql, (
+        "CrowdStrike CQL T2-D1 must pre-filter by ImageFileName and count distinct recon binaries (unique_bins)"
+    )
     assert "metadata\\.google\\.internal" in cql, "CrowdStrike CQL Query T2-C must exclude routine GCP metadata checks"
     assert "sort(hits, order=asc)" in cql, "CrowdStrike CQL hunts must use LFO ascending sort to avoid 200-row cap"
     assert "not ComputerName=/" in cql
     assert "(?<!" not in cql, "LogScale CQL uses RE2 and does not support lookbehinds (?<!)"
     assert "puma|unicorn|unicorn_rails|passenger" in cql and "ruby(\\.exe)?" in cql, "CQL T2-C must cover Ruby2Shell parents"
     assert "cloudflared(\\.exe)?\\s+tunnel" in cql and "devtunnel(\\.exe)?\\s+host" in cql, "CQL T2-F must cover server ephemeral tunnels"
-    assert "gcloud\\s+(?:auth|iam|secrets)" in cql, "CQL T2-D1 must include GCP CLI recon"
+    assert "gcloud(\\.exe)?\\s+(?:auth|iam|secrets)" in cql, "CQL T2-D1 must include GCP CLI recon"
+    cql_code = "\n".join(ln for ln in cql.splitlines() if not ln.lstrip().startswith("//"))
+    assert "[^\\r\\n]*" not in cql_code, "LogScale CQL queries must avoid unbounded [^\\r\\n]* wildcards that trigger excessive backtracking"
+    assert "recon_hits >= 3" in cql, "CQL T2-D2 must count >= 3 distinct chained recon categories via O(n) case blocks"
     assert "responder[\\/\\\\]responder\\.py" in cql, "CQL T1-B must scope Responder.py to tool folder"
     cql_t1 = _tier1_query_code(cql)
     assert "webhook" not in cql_t1.lower() and "8890" not in cql_t1, "Tier 1 CQL must not mix noisy ports/webhook.site with C2 domains"
