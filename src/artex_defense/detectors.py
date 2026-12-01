@@ -1308,18 +1308,10 @@ def _detect_browser_ua_stack_impersonation(
     return []
 
 
-def _extract_monotonic_tls_streams(
+def _collect_persistent_tls_turns(
     events: list[dict[str, Any]],
-    *,
-    min_compact_peak: int = 4000,
-    min_compact_growth: int = 2000,
-    min_compact_expansion: float = 2.0,
-) -> list[tuple[str, str, int | None, list[tuple[float, float, float, float, int, int, float, float | None]], int, int]]:
-    """Extract persistent TLS streams passing substantive monotonic LLM context growth invariants.
-
-    Returns list of `(dest, stream_id, dest_port, main_turns, pos_growth, peak_out)` where each turn tuple is
-    `(o_start, o_end, in_start, in_end, b_out, b_in, inf_lat, turnaround)`.
-    """
+) -> dict[tuple[str, str], tuple[int | None, list[tuple[float, float, float, float, int, int, float, float | None]]]]:
+    """Group persistent TLS turn telemetry by `(dest_host, stream_id)`."""
     by_stream: dict[tuple[str, str], tuple[int | None, list[tuple[float, float, float, float, int, int, float, float | None]]]] = {}
     for ev in events:
         if ev.get("action") != "tls_persistent_turn" and ev.get("appliance") != "pcap_tls_turn":
@@ -1355,6 +1347,22 @@ def _extract_monotonic_tls_streams(
         bucket[1].append(
             (o_start, o_end, i_start, i_end, int(b_out), int(b_in), lat_f, float(turnaround) if turnaround is not None else None)
         )
+    return by_stream
+
+
+def _extract_monotonic_tls_streams(
+    events: list[dict[str, Any]],
+    *,
+    min_compact_peak: int = 4000,
+    min_compact_growth: int = 2000,
+    min_compact_expansion: float = 2.0,
+) -> list[tuple[str, str, int | None, list[tuple[float, float, float, float, int, int, float, float | None]], int, int]]:
+    """Extract persistent TLS streams passing substantive monotonic LLM context growth invariants.
+
+    Returns list of `(dest, stream_id, dest_port, main_turns, pos_growth, peak_out)` where each turn tuple is
+    `(o_start, o_end, in_start, in_end, b_out, b_in, inf_lat, turnaround)`.
+    """
+    by_stream = _collect_persistent_tls_turns(events)
 
     qualified: list[tuple[str, str, int | None, list[tuple[float, float, float, float, int, int, float, float | None]], int, int]] = []
     for (dest, stream_id), (dp_int, pts) in by_stream.items():
@@ -1410,25 +1418,61 @@ def _extract_monotonic_tls_streams(
     return qualified
 
 
+def _extract_stateful_flat_tls_streams(
+    events: list[dict[str, Any]],
+) -> list[tuple[str, str, int | None, list[tuple[float, float, float, float, int, int, float, float | None]], int, int]]:
+    """Extract persistent TLS streams with flat/non-growing outbound payloads (stateful threads / prompt caching).
+
+    Covers OpenAI Responses API (`previous_response_id`), WebSocket Realtime, and server-side prompt-cached
+    LLM relays where each turn sends only the newest tool output (`bytes_out` stays flat ~500B-2.5KB instead of
+    forming a sawtooth climb). Tight inference-latency and payload-variance floors prevent fast RPC/keepalive FPs.
+    """
+    by_stream = _collect_persistent_tls_turns(events)
+    qualified: list[tuple[str, str, int | None, list[tuple[float, float, float, float, int, int, float, float | None]], int, int]] = []
+    for (dest, stream_id), (dp_int, pts) in by_stream.items():
+        if _is_known_llm_api_dest(dest):
+            continue
+        pts.sort(key=lambda x: x[0])
+        flat_turns = [p for p in pts if p[4] >= 500 and p[5] >= 350 and p[6] >= 0.65]
+        if len(flat_turns) < 5:
+            continue
+        lats = sorted(p[6] for p in flat_turns)
+        mid = len(lats) // 2
+        median_lat = lats[mid] if len(lats) % 2 == 1 else (lats[mid - 1] + lats[mid]) / 2.0
+        if median_lat < 0.80:
+            continue
+        outs = [p[4] for p in flat_turns]
+        ins = [p[5] for p in flat_turns]
+        # Reject fixed-size polling/keepalive loops; real tool outputs & LLM replies vary in length across turns
+        if len(set(outs)) < 3 or len(set(ins)) < 3:
+            continue
+        pos_growth = sum(max(0, b - a) for a, b in zip(outs, outs[1:]))
+        peak_out = max(outs)
+        qualified.append((dest, stream_id, dp_int, flat_turns, pos_growth, peak_out))
+    return qualified
+
+
 def _detect_causal_tls_action_loop(events: list[dict[str, Any]], *, max_gap_s: float = 600.0) -> list[str]:
     """Detect slow/jittered autonomous agents via cross-channel causal coupling (`TLS_IN -> Action -> TLS_OUT`).
 
-    Breaks past the <=6s turnaround ceiling by proving that monotonically growing encrypted LLM turns are
-    causally interleaved with host/network tool executions (HTTP probes, SSH/DB connections, or process runs),
-    even when the attacker sleeps 10-600s between turns — while rejecting human chat users (0 tool actions)
-    and noisy background telemetry daemons (actions firing during inference or repeating 1 health URL).
+    Breaks past both the <=6s turnaround ceiling AND the monotonic-sawtooth assumption by proving that
+    encrypted LLM turns (either monotonically growing context windows OR flat-payload stateful/prompt-cached
+    threads) are causally interleaved with host/network tool executions (HTTP probes, SSH/DB connections, or
+    process runs), even when the attacker sleeps 10-600s between turns — while rejecting human chat users,
+    fast microservice RPCs, fixed-size polling daemons, and noisy background telemetry.
     """
-    # Corroborated causal loops prove >=3 interleaved tool actions across >=2 distinct targets + zero inference noise,
-    # safely allowing compact low-output stealth sessions (e.g., 1.3KB -> 3.2KB across 6 turns) without TLS-only FPs.
-    streams = _extract_monotonic_tls_streams(
+    monotonic_streams = _extract_monotonic_tls_streams(
         events, min_compact_peak=2500, min_compact_growth=1200, min_compact_expansion=1.8
     )
-    if not streams:
+    flat_streams = _extract_stateful_flat_tls_streams(events)
+    if not monotonic_streams and not flat_streams:
         return []
+
+    tagged_streams = [("monotonic", s) for s in monotonic_streams] + [("stateful_flat", s) for s in flat_streams]
 
     hits: list[str] = []
     seen_dests: set[str] = set()
-    for dest, stream_id, llm_port, main_turns, pos_growth, peak_out in streams:
+    for mode, (dest, stream_id, llm_port, main_turns, pos_growth, peak_out) in tagged_streams:
         if dest in seen_dests:
             continue
         # Parse LLM destination IP from stream_id (`src:sp->dst:dp`) when dest_host is an SNI hostname
@@ -1457,7 +1501,9 @@ def _detect_causal_tls_action_loop(events: list[dict[str, Any]], *, max_gap_s: f
                 continue
             ev_type = str(ev.get("event_type") or "")
             if ev_type == "http" or ev_path:
-                target_key = f"http:{ev_dest}:{ev_port or ''}:{_normalize_api_path(path_base) if path_base else '/'}"
+                norm_path = _normalize_api_path(path_base) if path_base else "/"
+                norm_path = re.sub(r"/[0-9a-fA-F]{8,}(?:-[0-9a-fA-F]{4,}){0,4}(?=/|$)|/\d+(?=/|$)", "/{id}", norm_path)
+                target_key = f"http:{ev_dest}:{ev_port or ''}:{norm_path}"
                 actions.append((float(ts), target_key))
             elif ev_type == "process" and ev.get("command_line"):
                 cmd_key = f"proc:{_normalize_shell_cmd(str(ev['command_line']))[:48]}"
@@ -1466,7 +1512,8 @@ def _detect_causal_tls_action_loop(events: list[dict[str, Any]], *, max_gap_s: f
                 net_key = f"net:{ev_dest}:{ev_port or ''}"
                 actions.append((float(ts), net_key))
 
-        if len(actions) < 3:
+        min_actions = 4 if mode == "stateful_flat" else 3
+        if len(actions) < min_actions:
             continue
 
         total_gaps = len(main_turns) - 1
@@ -1500,20 +1547,39 @@ def _detect_causal_tls_action_loop(events: list[dict[str, Any]], *, max_gap_s: f
 
         bracket_ratio = bracketed_gaps / max(total_gaps, 1)
         inf_rate = total_inf_actions / max(total_inf_sec, 0.25)
-        # Reject constant background chatter (actions firing during inference), single-URL periodic heartbeats,
-        # and long-horizon human chat where unrelated events happen far from LLM turn boundaries (tight_coupled_gaps == 0).
-        noise_clean = (total_inf_actions == 0) or (inf_rate < 0.4)
-        if (
-            bracketed_gaps >= 3
-            and bracket_ratio >= 0.60
-            and tight_coupled_gaps >= 2
-            and len(distinct_action_targets) >= 2
-            and noise_clean
-        ):
-            seen_dests.add(dest)
-            hits.append(
-                f"causal_tls_action_loop:{dest}(gaps={bracketed_gaps}/{total_gaps},targets={len(distinct_action_targets)},growth=+{pos_growth}B,peak={peak_out}B)"
+        if mode == "stateful_flat":
+            # Stricter coupling & target diversity when bytes_out stays flat (prompt-cached / Responses API)
+            noise_clean = (total_inf_actions == 0) or (inf_rate < 0.25)
+            matched = (
+                bracketed_gaps >= 4
+                and bracket_ratio >= 0.75
+                and tight_coupled_gaps >= 3
+                and len(distinct_action_targets) >= 3
+                and noise_clean
             )
+            detail = (
+                f"causal_tls_action_loop:{dest}"
+                f"(mode=stateful_flat,gaps={bracketed_gaps}/{total_gaps},targets={len(distinct_action_targets)},peak={peak_out}B)"
+            )
+        else:
+            # Reject constant background chatter (actions firing during inference), single-URL periodic heartbeats,
+            # and long-horizon human chat where unrelated events happen far from LLM turn boundaries (tight_coupled_gaps == 0).
+            noise_clean = (total_inf_actions == 0) or (inf_rate < 0.4)
+            matched = (
+                bracketed_gaps >= 3
+                and bracket_ratio >= 0.60
+                and tight_coupled_gaps >= 2
+                and len(distinct_action_targets) >= 2
+                and noise_clean
+            )
+            detail = (
+                f"causal_tls_action_loop:{dest}"
+                f"(gaps={bracketed_gaps}/{total_gaps},targets={len(distinct_action_targets)},growth=+{pos_growth}B,peak={peak_out}B)"
+            )
+
+        if matched:
+            seen_dests.add(dest)
+            hits.append(detail)
     return hits
 
 

@@ -189,18 +189,26 @@ def evaluate(
     """Run automated Precision/Recall validation harness across synthetic baselines & attack scenarios."""
     report = run_evaluation(rules_dir=rules_dir, with_gemma4=with_gemma4, model=model)
     m = report["metrics"]
+    zm = report["zero_ioc_metrics"]
+    sm = report["static_hybrid_metrics"]
 
     table = Table(
         title=(
-            f"ARTEX Detection Evaluation — Precision: {m['precision']:.2%} | "
+            f"ARTEX Detection Evaluation — Overall Precision: {m['precision']:.2%} | "
             f"Recall: {m['recall']:.2%} (TP={m['tp']} FP={m['fp']} TN={m['tn']} FN={m['fn']})"
         )
     )
     table.add_column("Dataset", style="cyan")
+    table.add_column("Tier")
     table.add_column("Outcome")
     table.add_column("Windows", justify="right")
     table.add_column("KillChains", justify="right")
     table.add_column("Reasons / Verdict", style="yellow")
+    tier_labels = {
+        "zero_ioc_behavioral": "[bold magenta]Zero-IOC[/bold magenta]",
+        "static_or_hybrid": "[dim]Static/Hybrid[/dim]",
+        "benign_baseline": "[green]Baseline[/green]",
+    }
     for s in report["scenarios"]:
         color = "green" if s["outcome"] in {"TP", "TN"} else "red"
         extra = ", ".join(s["observed_reasons"]) or "none"
@@ -209,12 +217,23 @@ def evaluate(
             extra += f" | Gemma4: {gv['severity']}/{gv['likelihood_agentic']} ({gv['mitre_count']} ATT&CK)"
         table.add_row(
             s["dataset"],
+            tier_labels.get(s.get("tier", ""), s.get("tier", "")),
             f"[{color}]{s['outcome']}[/{color}]",
             str(s["candidate_count"]),
             str(s["storyline_count"]),
             extra,
         )
     console.print(table)
+    console.print(
+        f"[bold magenta]Strict Zero-IOC Behavioral Only:[/bold magenta] "
+        f"Precision: {zm['precision']:.2%} | Recall: {zm['recall']:.2%} "
+        f"(TP={zm['tp']} FP={zm['fp']} TN={zm['tn']} FN={zm['fn']})"
+    )
+    console.print(
+        f"[dim]Static / Hybrid IOC Subset:[/dim]       "
+        f"Precision: {sm['precision']:.2%} | Recall: {sm['recall']:.2%} "
+        f"(TP={sm['tp']} FP={sm['fp']} TN={sm['tn']} FN={sm['fn']})"
+    )
 
     if report["sigma_rules"]:
         st = Table(title=f"Sigma Rule Pack Lint & Synthetic Match ({len(report['sigma_rules'])} rules)")

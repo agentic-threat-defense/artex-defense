@@ -13,6 +13,68 @@ from .detectors import correlate_kill_chains, load_events, scan_telemetry_file
 from .simulator import generate_synthetic_suite
 from .worker import GemmaWorker
 
+# Canonical static-IOC markers used to separate Strict Zero-IOC Behavioral recall
+# from Static / Hybrid IOC recall during evaluation reporting.
+STATIC_IOC_TOKENS: tuple[str, ...] = (
+    "artex",
+    "artx5v",
+    "norma",
+    "scopeweaver",
+    "antifox",
+    "bloodalchemy",
+    "graphics-hook",
+    "8787",
+    "8788",
+    "8790",
+    "api.deepseek",
+    "api.anthropic",
+    "api.openai",
+    "xcai",
+    "lanmao",
+    "csfalcon",
+    "sentinelagent",
+    "windefend",
+    "zz_no_such_user",
+    "zzq.",
+    "zzzrandom",
+    "nuclei",
+    "headlesschrome",
+    "python-httpx",
+    "go-http-client",
+    "webhook.site",
+    "dnslog.cn",
+    "/v1/messages",
+    "/v1/chat/completions",
+    "sqlserver-sqlite.com",
+    "vshell",
+    "rubeus",
+    "mimikatz",
+    "adaptixc2",
+    "wisp-c2",
+    "chisel",
+    "ntlmrelayx",
+    "proxychains",
+    "secretsdump",
+    "kerberoast",
+)
+
+STATIC_DETECTION_REASONS: frozenset[str] = frozenset(
+    {
+        "known_artex_artifact",
+        "artex_console_or_host_forensics",
+        "llm_api_egress",
+        "malicious_llm_relay_c2",
+        "webhook_exfil_egress",
+        "agentic_default_port",
+        "agentic_user_agent_burst",
+        "edr_sensor_enumeration",
+        "unit42_agentic_canary_probe",
+        "post_exploit_ad_or_followon_c2",
+        "ad_ntlm_relay_or_ldap_kerb_enum",
+        "socks_chisel_pivot_tunnel_mesh",
+    }
+)
+
 # Mapping from Sigma field names to normalized event dictionary keys
 SIGMA_FIELD_MAP: dict[str, str] = {
     "DestinationPort": "dest_port",
@@ -238,6 +300,8 @@ def run_evaluation(
         manifest = generate_synthetic_suite(target_dir)
 
         tp = fp = tn = fn = 0
+        z_tp = z_fn = 0
+        s_tp = s_fn = 0
         scenario_results: list[dict[str, Any]] = []
         all_baseline_events: list[dict[str, Any]] = []
         all_attack_events: list[dict[str, Any]] = []
@@ -256,12 +320,37 @@ def run_evaluation(
             else:
                 all_baseline_events.extend(raw_events)
 
+            observed_reasons = sorted({r for c in candidates for r in c.reasons})
+            behavioral_reasons = [r for r in observed_reasons if r not in STATIC_DETECTION_REASONS]
+
+            if expected_pos:
+                raw_text_lower = path.read_text(encoding="utf-8", errors="ignore").lower()
+                has_static_token = any(tok in raw_text_lower for tok in STATIC_IOC_TOKENS)
+                expects_static_reason = any(r in STATIC_DETECTION_REASONS for r in meta.get("expected_reasons", []))
+                is_zero_ioc_dataset = (not has_static_token) and (not expects_static_reason)
+                tier = "zero_ioc_behavioral" if is_zero_ioc_dataset else "static_or_hybrid"
+            else:
+                is_zero_ioc_dataset = False
+                tier = "benign_baseline"
+
             if expected_pos and detected:
                 tp += 1
                 outcome = "TP"
+                if is_zero_ioc_dataset:
+                    # Only count a Zero-IOC TP if at least one non-static behavioral reason fired.
+                    if behavioral_reasons:
+                        z_tp += 1
+                    else:
+                        z_fn += 1
+                else:
+                    s_tp += 1
             elif expected_pos and not detected:
                 fn += 1
                 outcome = "FN"
+                if is_zero_ioc_dataset:
+                    z_fn += 1
+                else:
+                    s_fn += 1
             elif not expected_pos and detected:
                 fp += 1
                 outcome = "FP"
@@ -269,7 +358,6 @@ def run_evaluation(
                 tn += 1
                 outcome = "TN"
 
-            observed_reasons = sorted({r for c in candidates for r in c.reasons})
             missing_expected = [
                 r for r in meta.get("expected_reasons", []) if r not in observed_reasons
             ]
@@ -287,6 +375,7 @@ def run_evaluation(
             scenario_results.append(
                 {
                     "dataset": name,
+                    "tier": tier,
                     "expected_positive": expected_pos,
                     "detected": detected,
                     "outcome": outcome,
@@ -294,6 +383,7 @@ def run_evaluation(
                     "storyline_count": len(storylines),
                     "kill_chain_ok": kill_chain_ok,
                     "observed_reasons": observed_reasons,
+                    "behavioral_reasons": behavioral_reasons,
                     "missing_expected_reasons": missing_expected,
                     "gemma4_verdict": gemma_verdict,
                 }
@@ -301,6 +391,10 @@ def run_evaluation(
 
         precision = round(tp / (tp + fp), 4) if (tp + fp) else 1.0
         recall = round(tp / (tp + fn), 4) if (tp + fn) else 1.0
+        z_precision = round(z_tp / (z_tp + fp), 4) if (z_tp + fp) else 1.0
+        z_recall = round(z_tp / (z_tp + z_fn), 4) if (z_tp + z_fn) else 1.0
+        s_precision = round(s_tp / (s_tp + fp), 4) if (s_tp + fp) else 1.0
+        s_recall = round(s_tp / (s_tp + s_fn), 4) if (s_tp + s_fn) else 1.0
 
         sigma_summary: list[dict[str, Any]] = []
         if rules_dir is not None and Path(rules_dir).exists():
@@ -327,6 +421,22 @@ def run_evaluation(
                 "fn": fn,
                 "precision": precision,
                 "recall": recall,
+            },
+            "zero_ioc_metrics": {
+                "tp": z_tp,
+                "fp": fp,
+                "tn": tn,
+                "fn": z_fn,
+                "precision": z_precision,
+                "recall": z_recall,
+            },
+            "static_hybrid_metrics": {
+                "tp": s_tp,
+                "fp": fp,
+                "tn": tn,
+                "fn": s_fn,
+                "precision": s_precision,
+                "recall": s_recall,
             },
             "scenarios": scenario_results,
             "sigma_rules": sigma_summary,

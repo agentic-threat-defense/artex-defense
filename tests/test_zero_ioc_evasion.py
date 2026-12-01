@@ -3,50 +3,11 @@
 from pathlib import Path
 
 from artex_defense.detectors import scan_telemetry_file
+from artex_defense.eval_harness import STATIC_DETECTION_REASONS as _CANONICAL_STATIC_REASONS
+from artex_defense.eval_harness import STATIC_IOC_TOKENS as FORBIDDEN_STATIC_IOC_TOKENS
 from artex_defense.simulator import generate_synthetic_suite
 
-FORBIDDEN_STATIC_IOC_TOKENS: tuple[str, ...] = (
-    "artex",
-    "artx5v",
-    "norma",
-    "scopeweaver",
-    "antifox",
-    "bloodalchemy",
-    "graphics-hook",
-    "8787",
-    "8788",
-    "8790",
-    "api.deepseek",
-    "api.anthropic",
-    "api.openai",
-    "xcai",
-    "lanmao",
-    "csfalcon",
-    "sentinelagent",
-    "windefend",
-    "zz_no_such_user",
-    "zzq.",
-    "zzzrandom",
-    "nuclei",
-    "headlesschrome",
-    "python-httpx",
-    "go-http-client",
-    "webhook.site",
-    "dnslog.cn",
-    "/v1/messages",
-    "/v1/chat/completions",
-)
-
-STATIC_DETECTION_REASONS: set[str] = {
-    "known_artex_artifact",
-    "artex_console_or_host_forensics",
-    "llm_api_egress",
-    "webhook_exfil_egress",
-    "agentic_default_port",
-    "agentic_user_agent_burst",
-    "edr_sensor_enumeration",
-    "unit42_agentic_canary_probe",
-}
+STATIC_DETECTION_REASONS: set[str] = set(_CANONICAL_STATIC_REASONS)
 
 
 def test_zero_ioc_evasion_scenarios_are_100_percent_behavioral(tmp_path: Path) -> None:
@@ -802,3 +763,178 @@ def test_malformed_llm_browser_ua_cluster_without_ja4_tp_and_tn(tmp_path: Path) 
     ]
     tn_single_path.write_text("\n".join(json.dumps(e) for e in tn_single_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(tn_single_path) == []
+
+
+def test_stateful_flat_payload_causal_tls_loop_tp_and_hard_tns(tmp_path: Path) -> None:
+    """Zero-IOC regression: stateful/prompt-cached LLM relays with flat bytes_out (no sawtooth climb).
+
+    Covers OpenAI Responses API / server-side prompt caching / WebSocket Realtime relays where outbound
+    payload sizes stay flat (~1.1KB-1.5KB) across turns, while rejecting fast microservice RPCs, fixed-size
+    polling loops, concurrent workers active during inference, and low-diversity 2-target polling.
+    """
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    def _iso(base: datetime, offset_s: float) -> str:
+        return (base + timedelta(seconds=offset_s)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+    base = datetime(2026, 12, 1, 1, 0, 0, tzinfo=timezone.utc)
+
+    def _build_stream(
+        *,
+        host: str,
+        relay: str,
+        b_outs: list[int],
+        b_ins: list[int],
+        lats: list[float],
+        gaps: list[float],
+        targets: list[str],
+        inject_inf_noise: bool = False,
+    ) -> list[dict[str, object]]:
+        events: list[dict[str, object]] = []
+        t = 0.0
+        for idx in range(len(b_outs)):
+            lat = lats[idx]
+            events.append(
+                {
+                    "timestamp": _iso(base, t),
+                    "surface": "network",
+                    "appliance": "pcap_tls_turn",
+                    "source_host": host,
+                    "dest_host": relay,
+                    "dest_port": 443,
+                    "event_type": "network",
+                    "action": "tls_persistent_turn",
+                    "bytes_out": b_outs[idx],
+                    "bytes_in": b_ins[idx],
+                    "raw_json": {
+                        "stream_id": f"{host}:51200->{relay}:443",
+                        "inference_latency_s": lat,
+                        "out_duration_s": 0.05,
+                        "in_duration_s": 0.15,
+                        "client_turnaround_s": gaps[idx - 1] if idx > 0 else None,
+                    },
+                }
+            )
+            if inject_inf_noise:
+                # Realistic continuous concurrent worker traffic firing during upstream latency and throughout gaps
+                for sub_i, offset in enumerate((0.05 + lat * 0.5, 0.05 + lat + 6.0, 0.05 + lat + 12.0)):
+                    events.append(
+                        {
+                            "timestamp": _iso(base, t + offset),
+                            "surface": "web_portal",
+                            "source_host": host,
+                            "dest_host": f"svc-{idx}.internal",
+                            "dest_port": 8080,
+                            "event_type": "http",
+                            "http_method": "GET",
+                            "http_path": f"/internal/work/{idx}/{sub_i}",
+                            "status_code": 200,
+                        }
+                    )
+            i_end = t + 0.05 + lat + 0.15
+            if idx < len(gaps):
+                act_ts = i_end + 1.1
+                events.append(
+                    {
+                        "timestamp": _iso(base, act_ts),
+                        "surface": "web_portal",
+                        "source_host": host,
+                        "dest_host": targets[idx],
+                        "dest_port": 443,
+                        "event_type": "http",
+                        "http_method": "GET",
+                        "http_path": f"/api/v1/resource/{idx}",
+                        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "status_code": 200,
+                    }
+                )
+                t = i_end + gaps[idx]
+        return events
+
+    # TP: Stateful/prompt-cached flat bytes_out + 18-42s jitter + 5 distinct targets -> CAUGHT via causal_tls_action_loop
+    tp_path = tmp_path / "stateful_flat_causal_tp.jsonl"
+    tp_events = _build_stream(
+        host="10.44.0.15",
+        relay="relay-stateful.example.net",
+        b_outs=[1320, 1180, 1490, 1210, 1380, 1150],
+        b_ins=[620, 790, 540, 880, 710, 660],
+        lats=[1.1, 1.5, 1.3, 1.8, 1.2, 1.6],
+        gaps=[18.0, 27.0, 35.0, 22.0, 41.0],
+        targets=[
+            "app-01.corp.local",
+            "app-02.corp.local",
+            "billing.corp.local",
+            "identity.corp.local",
+            "vault.corp.local",
+        ],
+    )
+    tp_text = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    tp_path.write_text(tp_text, encoding="utf-8")
+    assert not [tok for tok in FORBIDDEN_STATIC_IOC_TOKENS if tok in tp_text.lower()]
+
+    tp_cands = scan_telemetry_file(tp_path)
+    assert tp_cands, "Expected stateful/flat-payload causal TLS agent loop to be detected"
+    reasons = {r for c in tp_cands for r in c.reasons}
+    assert "causal_tls_action_loop" in reasons
+    assert "llm_sawtooth_context_flow" not in reasons
+    assert not (reasons & STATIC_DETECTION_REASONS)
+    assert any("mode=stateful_flat" in d for c in tp_cands for d in c.matched_indicators)
+    assert max(c.risk_score for c in tp_cands) >= 75
+
+    # TN 1: Fast microservice RPC fanout (40-120ms latency) -> 0 FP
+    tn_rpc_path = tmp_path / "benign_fast_rpc_tn.jsonl"
+    tn_rpc_events = _build_stream(
+        host="10.44.0.16",
+        relay="grpc-gateway.corp.local",
+        b_outs=[1320, 1180, 1490, 1210, 1380, 1150],
+        b_ins=[620, 790, 540, 880, 710, 660],
+        lats=[0.05, 0.08, 0.06, 0.11, 0.04, 0.09],
+        gaps=[15.0, 20.0, 18.0, 22.0, 19.0],
+        targets=["svc-a.local", "svc-b.local", "svc-c.local", "svc-d.local", "svc-e.local"],
+    )
+    tn_rpc_path.write_text("\n".join(json.dumps(e) for e in tn_rpc_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_rpc_path) == []
+
+    # TN 2: Fixed-size polling/keepalive daemon (identical bytes_out & bytes_in) -> 0 FP
+    tn_poll_path = tmp_path / "benign_fixed_size_poll_tn.jsonl"
+    tn_poll_events = _build_stream(
+        host="10.44.0.17",
+        relay="upstream-slow.corp.local",
+        b_outs=[1024, 1024, 1024, 1024, 1024, 1024],
+        b_ins=[512, 512, 512, 512, 512, 512],
+        lats=[1.2, 1.3, 1.1, 1.4, 1.2, 1.3],
+        gaps=[20.0, 20.0, 20.0, 20.0, 20.0],
+        targets=["svc-a.local", "svc-b.local", "svc-c.local", "svc-d.local", "svc-e.local"],
+    )
+    tn_poll_path.write_text("\n".join(json.dumps(e) for e in tn_poll_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_poll_path) == []
+
+    # TN 3: Concurrent worker firing traffic during every slow upstream call -> 0 FP
+    tn_busy_path = tmp_path / "benign_concurrent_worker_tn.jsonl"
+    tn_busy_events = _build_stream(
+        host="10.44.0.18",
+        relay="upstream-slow.corp.local",
+        b_outs=[1320, 1180, 1490, 1210, 1380, 1150],
+        b_ins=[620, 790, 540, 880, 710, 660],
+        lats=[1.4, 1.5, 1.3, 1.6, 1.4, 1.5],
+        gaps=[18.0, 21.0, 19.0, 23.0, 20.0],
+        targets=["svc-a.local", "svc-b.local", "svc-c.local", "svc-d.local", "svc-e.local"],
+        inject_inf_noise=True,
+    )
+    tn_busy_path.write_text("\n".join(json.dumps(e) for e in tn_busy_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_busy_path) == []
+
+    # TN 4: Low target diversity (only 2 distinct targets) -> 0 FP
+    tn_two_path = tmp_path / "benign_two_target_sync_tn.jsonl"
+    tn_two_events = _build_stream(
+        host="10.44.0.19",
+        relay="upstream-slow.corp.local",
+        b_outs=[1320, 1180, 1490, 1210, 1380, 1150],
+        b_ins=[620, 790, 540, 880, 710, 660],
+        lats=[1.1, 1.4, 1.2, 1.5, 1.3, 1.2],
+        gaps=[19.0, 24.0, 21.0, 25.0, 22.0],
+        targets=["sync-a.local", "sync-b.local", "sync-a.local", "sync-b.local", "sync-a.local"],
+    )
+    tn_two_path.write_text("\n".join(json.dumps(e) for e in tn_two_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_two_path) == []
