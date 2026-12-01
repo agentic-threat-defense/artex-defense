@@ -7,7 +7,9 @@ description: >
   post-compromise ARTEX worker agents (correlate >= 5 distinct recon commands in 30s
   for high-confidence burst alerting in SIEM deployments).
 references:
-  - https://www.crowdstrike.com
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
+  - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 modified: 2026-11-22

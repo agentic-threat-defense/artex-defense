@@ -8,7 +8,7 @@ description: >
   SSM SendCommand remote execution, or compromised EC2 instance-role replay (assumed-role/.../i-*).
 references:
   - https://www.elastic.co/security-labs/threat-command/cyberstrikeai-aws-cloudtrail-intrusion
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
 author: ARTEX Defensive Research Workbench
 date: 2026-11-21
 tags:

@@ -7,7 +7,8 @@ description: >
   non-developer subnets), which may indicate an autonomous agentic framework
   like ARTEX operating inside the network.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

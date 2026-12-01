@@ -7,7 +7,8 @@ description: >
   (/tmp, /dev/shm, /var/tmp) outside package managers, proxychains/chisel/Impacket/NetExec
   pivoting, and ARTEX task/mitmproxy/Docker host artifacts.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
   - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
   - https://github.com/theori-io/aipt-detections
 author: ARTEX Defensive Research Workbench

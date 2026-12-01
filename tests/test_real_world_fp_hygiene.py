@@ -307,3 +307,58 @@ def test_aws_web_console_hydration_and_nosuch_errors_produce_zero_alerts_while_s
     assert "cloud_stolen_key_multi_service_enum" in spoof_reasons
     assert "cloud_ec2_userdata_or_ssm_burst" in spoof_reasons
     assert any(c.alert_tier == "alert" for c in spoof_cands)
+
+
+def test_all_sigma_rules_have_deep_advisory_references() -> None:
+    """Every Sigma rule must cite specific advisory/repository paths rather than bare publisher homepages."""
+    from urllib.parse import urlparse
+    import yaml
+
+    sigma_dir = Path(__file__).resolve().parent.parent / "rules" / "sigma"
+    rules = sorted(sigma_dir.glob("*.yml"))
+    assert len(rules) >= 21
+    shallow_paths = {"", "security-labs", "blog", "en-us/security/blog", "blog/topics/threat-intelligence"}
+    for rule_path in rules:
+        doc = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+        refs = doc.get("references") or []
+        assert refs, f"{rule_path.name} missing references"
+        for ref in refs:
+            parsed = urlparse(str(ref))
+            assert parsed.scheme == "https", f"Non-HTTPS ref in {rule_path.name}: {ref}"
+            assert parsed.path.strip("/") not in shallow_paths, f"Shallow homepage ref in {rule_path.name}: {ref}"
+
+
+def test_splunk_and_databricks_durable_top5_packs_pass_hygiene() -> None:
+    """Verify Top-5 durable Splunk SPL and Databricks SQL packs cover all 5 pillars with valid escaping."""
+    import re
+
+    queries_dir = Path(__file__).resolve().parent.parent / "rules" / "queries"
+    spl_path = queries_dir / "splunk_durable_aof_detections.spl"
+    sql_path = queries_dir / "databricks_durable_aof_detections.sql"
+    assert spl_path.exists() and sql_path.exists()
+
+    spl = spl_path.read_text(encoding="utf-8")
+    sql = sql_path.read_text(encoding="utf-8")
+
+    expected_detections = (
+        "aof_canary_tripwire",
+        "cloud_multi_identity_from_single_ip",
+        "cloud_ec2_role_external_replay",
+        "cloud_stolen_key_burst_or_denied_sweep",
+        "endpoint_volatile_suid_staging",
+        "endpoint_web_parent_shell_spawn",
+    )
+    for det in expected_detections:
+        assert det in spl, f"Missing {det} in Splunk durable pack"
+        assert det in sql, f"Missing {det} in Databricks durable pack"
+
+    # Splunk match(field, "...") string literals require double-escaped regex tokens (\\d, \\s, \\b, \\., \\n)
+    for m in re.finditer(r'match\([^,]+,\s*"([^"]+)"\)', spl):
+        pattern_lit = m.group(1)
+        assert not re.search(r"(?<!\\)\\[dsbnwDSBNW.]", pattern_lit), (
+            f"Single-escaped regex token in Splunk match(): {pattern_lit}"
+        )
+
+    # Confirm both packs enforce authoritative AWS Console sessionContext + non-AKIA hygiene
+    assert "sessionContext.attributes.creationDate" in spl and "^AKIA" in spl
+    assert "session_creation_date IS NOT NULL" in sql and "AKIA%" in sql

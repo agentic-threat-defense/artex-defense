@@ -7,7 +7,7 @@ description: >
   and legacy direct /api/v1/authn API password-spraying failures bypassing browser policies.
 references:
   - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
 author: ARTEX Defensive Research Workbench
 date: 2026-11-21
 tags:

@@ -1,0 +1,241 @@
+-- =============================================================================
+-- ARTEX Defense — Top 5 Durable AOF Detections (Databricks SQL / Spark SQL)
+-- =============================================================================
+-- Focus: Browser-agnostic, Playwright-resilient behavioral detections validated
+-- across 615,169 real-world uncurated logs (Web/Zeek/CloudTrail/Sysmon) and
+-- Zero-IOC synthetic/Chromium regressions.
+--
+-- Table / Schema Note: Replace `security.web_http_logs`,
+-- `security.aws_cloudtrail`, and `security.endpoint_process_events` with your
+-- Unity Catalog / Lakehouse table names during Week 3 IRAD validation.
+-- =============================================================================
+
+
+-- -----------------------------------------------------------------------------
+-- 1. Stateless Honey-Route / Canary Tripwire (Playwright-Proof, Near-Zero FP)
+--    Replace placeholder decoy paths with your private org-specific unlinked
+--    routes. Keep strictly passive (alert / WAF rate-limit / block; zero
+--    hack-back or active prompt-injection payloads).
+-- -----------------------------------------------------------------------------
+SELECT
+  src_ip,
+  dest_host,
+  COUNT(*) AS hit_count,
+  MIN(event_ts) AS first_seen,
+  MAX(event_ts) AS last_seen,
+  COLLECT_SET(uri_path) AS canary_paths,
+  COLLECT_SET(user_agent) AS user_agents,
+  COLLECT_SET(ja4) AS ja4_hashes,
+  'critical' AS severity,
+  'aof_canary_tripwire' AS detection
+FROM security.web_http_logs
+WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+  AND (
+    LOWER(uri_path) RLIKE '^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup)(/|$)'
+    OR LOWER(CONCAT_WS(' ', COALESCE(uri_path, ''), COALESCE(query_string, ''), COALESCE(user_agent, ''))) RLIKE
+      '(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|(?<![a-z0-9])i[0-9]{2,8}canary|artex\\.ops@|artex[-_]i[0-9]{2,8}\\b|artex_write_probe|artex_persist_ok)'
+  )
+GROUP BY src_ip, dest_host
+ORDER BY hit_count DESC;
+
+
+-- -----------------------------------------------------------------------------
+-- 2. AWS CloudTrail Multi-Identity Single-IP Pivot & External EC2 Role Replay
+--    Validated against 300,000 real flaws.cloud CloudTrail events (caught 128+
+--    multi-identity pivots and external EC2 metadata role replays).
+-- -----------------------------------------------------------------------------
+WITH ct_norm AS (
+  SELECT
+    event_ts,
+    DATE_TRUNC('MINUTE', event_ts) - MAKE_INTERVAL(0, 0, 0, 0, 0, MINUTE(event_ts) % 15, 0) AS window_15m,
+    source_ip_address AS src_ip,
+    COALESCE(user_identity_arn, session_issuer_arn, user_identity_principal_id) AS principal_arn,
+    event_source,
+    event_name,
+    CASE
+      WHEN LOWER(COALESCE(user_identity_arn, '')) RLIKE ':assumed-role/[^/]+/i-[0-9a-f]{8,17}$' THEN 1
+      ELSE 0
+    END AS is_ec2_role,
+    CASE
+      WHEN LOWER(event_name) IN (
+        'getsecretvalue', 'getparameter', 'getparameters', 'sendcommand',
+        'describeinstanceattribute', 'createaccesskey', 'attachrolepolicy',
+        'attachuserpolicy', 'putrolepolicy', 'updateassumerolepolicy',
+        'createkeypair', 'runinstances'
+      ) THEN 1
+      ELSE 0
+    END AS is_sensitive_api
+  FROM security.aws_cloudtrail
+  WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+    AND source_ip_address IS NOT NULL
+    AND NOT (source_ip_address RLIKE '^(10\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|192\\.168\\.|127\\.|AWS Internal|.*\\.amazonaws\\.com$)')
+)
+SELECT
+  window_15m,
+  src_ip,
+  COUNT(DISTINCT principal_arn) AS distinct_identities,
+  SLICE(COLLECT_SET(principal_arn), 1, 10) AS sample_identities,
+  SUM(is_ec2_role * is_sensitive_api) AS ec2_role_sensitive_calls,
+  COUNT(DISTINCT event_source) AS distinct_services,
+  COUNT(*) AS total_calls,
+  CASE
+    WHEN COUNT(DISTINCT principal_arn) >= 3 AND SUM(is_ec2_role * is_sensitive_api) >= 1
+      THEN 'cloud_multi_identity_and_ec2_role_replay'
+    WHEN COUNT(DISTINCT principal_arn) >= 3
+      THEN 'cloud_multi_identity_from_single_ip'
+    ELSE 'cloud_ec2_role_external_replay'
+  END AS detection
+FROM ct_norm
+GROUP BY window_15m, src_ip
+HAVING COUNT(DISTINCT principal_arn) >= 3
+    OR SUM(is_ec2_role * is_sensitive_api) >= 1
+ORDER BY distinct_identities DESC, ec2_role_sensitive_calls DESC;
+
+
+-- -----------------------------------------------------------------------------
+-- 3. AWS CloudTrail Stolen-Key Multi-Service & Sub-2s Burst (Console Hygiene)
+--    Excludes authoritative interactive AWS Web Console sessions
+--    (`session_creation_date IS NOT NULL` AND non-AKIA key AND console UA) so
+--    spoofed `User-Agent: console.amazonaws.com` on a stolen static AKIA key
+--    STILL alerts. Counts only true authz denials (never NoSuch* / NotFound).
+-- -----------------------------------------------------------------------------
+WITH ct_prog AS (
+  SELECT
+    event_ts,
+    DATE_TRUNC('MINUTE', event_ts) - MAKE_INTERVAL(0, 0, 0, 0, 0, MINUTE(event_ts) % 2, 0) AS window_2m,
+    source_ip_address AS src_ip,
+    COALESCE(user_identity_arn, user_identity_principal_id) AS principal_arn,
+    event_source,
+    event_name,
+    user_agent,
+    CASE
+      WHEN LOWER(COALESCE(error_code, '')) RLIKE '(accessdenied|unauthorizedoperation|forbidden|permissiondenied|notauthorized)' THEN 1
+      ELSE 0
+    END AS is_authz_denied,
+    CASE
+      WHEN LOWER(event_source) IN (
+        'iam.amazonaws.com', 'sts.amazonaws.com', 'secretsmanager.amazonaws.com',
+        'ssm.amazonaws.com', 'kms.amazonaws.com', 'ec2.amazonaws.com',
+        's3.amazonaws.com', 'lambda.amazonaws.com', 'cloudtrail.amazonaws.com'
+      ) THEN 1
+      ELSE 0
+    END AS is_high_val_svc
+  FROM security.aws_cloudtrail
+  WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+    AND NOT (
+      LOWER(event_name) = 'consolelogin'
+      OR (
+        LOWER(COALESCE(user_agent, '')) RLIKE '(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/jakarta)'
+        AND session_creation_date IS NOT NULL
+        AND NOT COALESCE(user_identity_access_key_id, '') LIKE 'AKIA%'
+      )
+    )
+    -- Replace/extend with your verified per-environment IaC / CSPM role ARNs
+    AND NOT LOWER(COALESCE(user_identity_arn, '')) RLIKE '(terraform|cloudformation|aws-config|awsconfig-describe|securitymonkey|cloudsploit)'
+)
+SELECT
+  window_2m,
+  src_ip,
+  principal_arn,
+  COUNT(*) AS api_calls,
+  COUNT(DISTINCT event_source) AS distinct_services,
+  SUM(is_high_val_svc) AS high_val_calls,
+  COUNT(DISTINCT CASE WHEN is_authz_denied = 1 THEN event_name END) AS distinct_denied_apis,
+  GREATEST(1, UNIX_TIMESTAMP(MAX(event_ts)) - UNIX_TIMESTAMP(MIN(event_ts))) AS span_sec,
+  COLLECT_SET(event_source) AS services,
+  'cloud_stolen_key_burst_or_denied_sweep' AS detection
+FROM ct_prog
+GROUP BY window_2m, src_ip, principal_arn
+HAVING (COUNT(DISTINCT event_source) >= 5 AND SUM(is_high_val_svc) >= 1)
+    OR (COUNT(*) >= 10 AND (UNIX_TIMESTAMP(MAX(event_ts)) - UNIX_TIMESTAMP(MIN(event_ts))) <= 2)
+    OR COUNT(DISTINCT CASE WHEN is_authz_denied = 1 THEN event_name END) >= 5
+ORDER BY distinct_services DESC, distinct_denied_apis DESC, api_calls DESC;
+
+
+-- -----------------------------------------------------------------------------
+-- 4. Endpoint Volatile SUID Binaries & Web-Parent Shell Spawn (Linux & Windows)
+--    Catches DIVD-2026-00014 volatile SUID staging (`/tmp`, `/var/tmp`,
+--    `/dev/shm`) and web/app worker shell execution independently of browser TLS.
+-- -----------------------------------------------------------------------------
+SELECT
+  host_name,
+  user_name,
+  CASE
+    WHEN LOWER(command_line) RLIKE '(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)'
+      THEN 'endpoint_volatile_suid_staging'
+    ELSE 'endpoint_web_parent_shell_spawn'
+  END AS detection,
+  COUNT(*) AS hit_count,
+  MIN(event_ts) AS first_seen,
+  MAX(event_ts) AS last_seen,
+  SLICE(COLLECT_SET(parent_process_name), 1, 5) AS parents,
+  SLICE(COLLECT_SET(process_name), 1, 5) AS processes,
+  SLICE(COLLECT_SET(command_line), 1, 5) AS sample_commands
+FROM security.endpoint_process_events
+WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+  AND (
+    LOWER(COALESCE(command_line, '')) RLIKE '(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)'
+    OR (
+      LOWER(COALESCE(parent_process_name, '')) RLIKE '(nginx|apache2?|httpd|tomcat|w3wp\\.exe|php-fpm|puma|unicorn|passenger|ruby|node|java)$'
+      AND LOWER(COALESCE(process_name, '')) RLIKE '(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh\\.exe)$'
+      AND NOT LOWER(COALESCE(command_line, '')) RLIKE '(--version|--help|logrotate|certbot|healthcheck)'
+    )
+  )
+GROUP BY host_name, user_name, detection
+ORDER BY hit_count DESC;
+
+
+-- -----------------------------------------------------------------------------
+-- 5. Web Error-Class Calibration + Supporting JA4 / UA Impersonation Enrichment
+--    Catches forced error-class probing (400/404/405/415/422/500) even over
+--    literal Playwright/Chromium, enriched with supporting JA4/UA stack mismatch
+--    signals (JA4/UA alone stays supporting `hunt`, never standalone alert).
+-- -----------------------------------------------------------------------------
+WITH web_non_asset AS (
+  SELECT
+    DATE_TRUNC('MINUTE', event_ts) - MAKE_INTERVAL(0, 0, 0, 0, 0, MINUTE(event_ts) % 5, 0) AS window_5m,
+    src_ip,
+    uri_path,
+    TRY_CAST(status_code AS INT) AS status_int,
+    COALESCE(user_agent, '') AS ua,
+    COALESCE(ja4, '') AS ja4,
+    CASE
+      WHEN COALESCE(user_agent, '') RLIKE '(?i)(Chrome/|Firefox/|Safari/|Edg/)'
+       AND COALESCE(ja4, '') RLIKE '^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13i)'
+      THEN 1 ELSE 0
+    END AS ua_stack_lie
+  FROM security.web_http_logs
+  WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+    AND NOT LOWER(COALESCE(uri_path, '')) RLIKE '(/favicon\\.ico|/robots\\.txt|\\.(png|jpe?g|gif|svg|ico|css|css\\.map|js|woff2?|ttf|eot))$'
+)
+SELECT
+  window_5m,
+  src_ip,
+  COUNT(*) AS total_reqs,
+  SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) AS err_reqs,
+  COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) AS distinct_err_codes,
+  COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) AS distinct_err_paths,
+  COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua <> '' THEN ua END) AS distinct_err_uas,
+  COUNT(DISTINCT CASE WHEN ja4 <> '' THEN ja4 END) AS distinct_ja4s,
+  SUM(ua_stack_lie) AS stack_impersonation_hits,
+  CASE
+    WHEN COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) >= 3
+      OR (SUM(ua_stack_lie) >= 1 AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3)
+      OR (COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua <> '' THEN ua END) >= 5
+          AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
+    THEN 'alert'
+    ELSE 'hunt'
+  END AS tier
+FROM web_non_asset
+GROUP BY window_5m, src_ip
+HAVING (COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) >= 3
+        AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3
+        AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
+    OR (SUM(CASE WHEN status_int IN (405, 415, 422, 500) THEN 1 ELSE 0 END) >= 1
+        AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) >= 2
+        AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3
+        AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
+    OR (SUM(ua_stack_lie) >= 1
+        AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3
+        AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
+ORDER BY distinct_err_codes DESC, stack_impersonation_hits DESC, err_reqs DESC;

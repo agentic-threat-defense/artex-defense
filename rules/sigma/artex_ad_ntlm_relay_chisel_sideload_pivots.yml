@@ -7,7 +7,7 @@ description: >
   Chisel/Ligolo/SoftEther SOCKS tunnels, Impacket/NetExec/Evil-WinRM relay and coercion utilities,
   relocated browser binaries loading config.bin, and svchost.exe executing outside system paths.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
   - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
 author: ARTEX Defensive Research Workbench
 date: 2026-11-21

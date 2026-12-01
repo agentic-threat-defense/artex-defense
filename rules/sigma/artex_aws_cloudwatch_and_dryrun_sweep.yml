@@ -6,7 +6,8 @@ description: >
   (password, AKIA, secret, token) or automated Client.DryRunOperation permission sweeps
   observed in ARTEX cloud pivoting campaigns (ThreatDefence / Microsoft).
 references:
-  - https://github.com/ThreatDefence/artex-detections
+  - https://github.com/ThreatDefence/agentic-attack-detections
+  - https://www.elastic.co/security-labs/threat-command/cyberstrikeai-aws-cloudtrail-intrusion
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

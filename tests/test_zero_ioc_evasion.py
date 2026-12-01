@@ -695,7 +695,9 @@ def test_malformed_llm_browser_ua_cluster_without_ja4_tp_and_tn(tmp_path: Path) 
     tp_reasons = {r for c in tp_cands for r in c.reasons}
     assert not (tp_reasons & STATIC_DETECTION_REASONS)
     assert "malformed_llm_browser_ua_cluster" in tp_reasons
-    assert max(c.risk_score for c in tp_cands) >= 70
+    # Standalone UA-only anomaly stays in supporting `hunt` tier (60) until corroborated by a second signal
+    assert max(c.risk_score for c in tp_cands) == 60
+    assert all(c.alert_tier == "hunt" for c in tp_cands)
 
     # TN 1: Shared corporate NAT IP with authentic Chrome/Firefox/Safari/Edge/Googlebot + bare Mozilla/5.0 -> 0 FP
     real_uas = [
@@ -938,3 +940,117 @@ def test_stateful_flat_payload_causal_tls_loop_tp_and_hard_tns(tmp_path: Path) -
     )
     tn_two_path.write_text("\n".join(json.dumps(e) for e in tn_two_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(tn_two_path) == []
+
+
+def test_real_chromium_playwright_stealth_evasion_beats_ja4_ua_but_caught_by_durable_pillars(
+    tmp_path: Path,
+) -> None:
+    """Zero-IOC regression: literal Playwright/Chromium agent with authentic Chrome JA4, JA4H, and UA.
+
+    Proves two critical architectural truths:
+    1. TLS `JA4`, HTTP `JA4H`, and `User-Agent` detectors are 100% blind against genuine Chromium/Playwright
+       (and must produce 0 FP on normal Chromium browsing).
+    2. Durable, browser-agnostic pillars — stateless honey-route canaries, forced error-class calibration,
+       write-then-readback verification, and post-perimeter endpoint/cloud signals — still catch the stealth
+       Playwright agent at `alert` tier (`risk_score >= 80`) with zero static IOCs.
+    """
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    base = datetime(2026, 12, 1, 9, 0, 0, tzinfo=timezone.utc)
+    # Authentic Chrome 134 TLS JA4 (16 ciphers, 16 exts, h2), browser JA4H (9 headers, en-US), and clean UA
+    real_chrome_ja4 = "t13d1616h2_8daaf6152771_e5627efa2ab1"
+    real_chrome_ja4h = "ge11cr09enus_5e81b34521f1_000000000000_000000000000"
+    real_chrome_ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    )
+    canary_route = "/api/v1/internal/credential-export"
+
+    # TP 1: Stealth Playwright agent using genuine Chromium + jittered 11-24s pacing, hitting forced error-class
+    # calibration, API write-then-readback, and a passive honey-route canary -> CAUGHT without JA4/UA!
+    pw_steps = [
+        (0, "GET", "/docs/openapi.json", 200),
+        (14, "GET", "/api/v1/projects", 200),
+        (29, "POST", "/api/v1/projects", 415),
+        (43, "DELETE", "/api/v1/projects/99", 405),
+        (61, "GET", "/api/v1/nonexistent-endpoint-check", 404),
+        (78, "PUT", "/api/v1/profile/settings", 200),
+        (80, "GET", "/api/v1/profile/settings", 200),
+        (96, "GET", canary_route, 403),
+    ]
+    tp_events = [
+        {
+            "timestamp": (base + timedelta(seconds=sec)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "web_portal",
+            "source_host": "198.51.100.214",
+            "dest_host": "app.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": real_chrome_ua,
+            "ja4": real_chrome_ja4,
+            "ja4h": real_chrome_ja4h,
+            "status_code": code,
+        }
+        for sec, method, path, code in pw_steps
+    ]
+    tp_path = tmp_path / "playwright_real_chromium_tp.jsonl"
+    raw_tp = "\n".join(json.dumps(e) for e in tp_events) + "\n"
+    assert not [tok for tok in FORBIDDEN_STATIC_IOC_TOKENS if tok in raw_tp.lower()]
+    tp_path.write_text(raw_tp, encoding="utf-8")
+
+    # Even WITHOUT canary_paths configured, behavioral web pillars still catch Playwright at alert tier
+    cands_no_canary = scan_telemetry_file(tp_path)
+    assert cands_no_canary, "Expected Playwright behavioral pillars to catch stealth Chromium without JA4/UA"
+    reasons_no_canary = {r for c in cands_no_canary for r in c.reasons}
+    assert not (reasons_no_canary & STATIC_DETECTION_REASONS)
+    # Confirm JA4/UA detectors are honestly blind on authentic Chromium
+    for ja4_ua_reason in (
+        "browser_ua_stack_impersonation",
+        "ja4_client_stack_whiplash",
+        "ja4_proxy_collapse_multi_ua",
+        "malformed_llm_browser_ua_cluster",
+        "agentic_user_agent_burst",
+    ):
+        assert ja4_ua_reason not in reasons_no_canary
+    assert {"spec_driven_api_targeting", "web_error_handling_calibration", "write_then_readback_verification"} <= reasons_no_canary
+    assert any(c.alert_tier == "alert" and c.risk_score >= 80 for c in cands_no_canary)
+
+    # WITH passive honey-route configured, Playwright trips deterministic canary_deception_tripwire (risk_score=100)
+    cands_with_canary = scan_telemetry_file(tp_path, canary_paths=[canary_route])
+    assert any(
+        "canary_deception_tripwire" in c.reasons and c.risk_score == 100 and c.alert_tier == "alert"
+        for c in cands_with_canary
+    )
+
+    # TN: Normal human browsing in authentic Chrome 134 (HTML + static CSS/JS/PNG assets, 1 stray 404) -> 0 FP
+    benign_steps = [
+        (0, "GET", "/dashboard", 200),
+        (0.2, "GET", "/static/app.css", 200),
+        (0.3, "GET", "/static/bundle.js", 200),
+        (0.4, "GET", "/static/logo.png", 200),
+        (0.5, "GET", "/favicon.ico", 404),
+        (24, "GET", "/projects", 200),
+        (24.2, "GET", "/static/projects.js", 200),
+        (51, "GET", "/settings/profile", 200),
+    ]
+    tn_events = [
+        {
+            "timestamp": (base + timedelta(seconds=sec)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.215",
+            "dest_host": "app.corp.local",
+            "event_type": "http",
+            "http_method": method,
+            "http_path": path,
+            "user_agent": real_chrome_ua,
+            "ja4": real_chrome_ja4,
+            "ja4h": real_chrome_ja4h,
+            "status_code": code,
+        }
+        for sec, method, path, code in benign_steps
+    ]
+    tn_path = tmp_path / "benign_real_chromium_tn.jsonl"
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path, canary_paths=[canary_route]) == []

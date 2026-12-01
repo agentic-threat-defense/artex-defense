@@ -9,6 +9,8 @@ description: >
 references:
   - https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-10-30-activity-using-ARTEX-agentic-AI.txt
   - https://x.com/BushidoToken/status/2123820659646054782
+  - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
+  - https://www.wiz.io/blog/agentic-offensive-frameworks-intent-ids-artex-cairn
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

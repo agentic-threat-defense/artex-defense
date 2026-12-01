@@ -27,7 +27,7 @@ All detection artifacts are maintained directly in the [`agentic-threat-defense/
 | Pack | Repository Location | Coverage |
 | :--- | :--- | :--- |
 | **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 21 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
-| **Compiled SIEM / XDR Queries** | [`rules/queries/compiled_sigma/`](../rules/queries/compiled_sigma/) | 8 precompiled target packs: Elastic ES\|QL & Lucene, Microsoft KQL / Defender XDR / Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, and SentinelOne S1QL. |
+| **Compiled & Durable SIEM / Lakehouse Queries** | [`rules/queries/`](../rules/queries/) | 8 precompiled Sigma packs (`compiled_sigma/`: Elastic ES\|QL & Lucene, Microsoft KQL/MDE/ASIM, CrowdStrike CQL, Splunk SPL, SentinelOne S1QL) plus portable Top-5 Durable Behavioral packs for **Splunk SPL** (`splunk_durable_aof_detections.spl`) and **Databricks SQL** (`databricks_durable_aof_detections.sql`). |
 | **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 27 Suricata SIDs (`9100001`–`9100027`) + 7 Zeek behavioral notices (HTTP 4xx calibration, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
 | **YARA Signatures** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX, ScopeWeaver, BLOODALCHEMY, and localized/adjacent AOF artifacts. |
 | **Tenable One / Nessus `.audit`** | [`rules/tenable/`](../rules/tenable/) | Bounded read-only host compliance packs (`8` Linux checks `ARTEX-LNX-01..08` + `6` Windows checks `ARTEX-WIN-01..06`), plus ASM/Cloud/Identity hunting guidance. |

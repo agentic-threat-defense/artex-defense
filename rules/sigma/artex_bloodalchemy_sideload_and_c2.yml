@@ -5,8 +5,9 @@ description: >
   Detects BLOODALCHEMY sideloaded OBS-masqueraded DLL/config artifacts, C2 URI (/Inform/logger/),
   and ARTEX configuration/LLM proxy artifacts (artex_config.json, artex.yaml, xcai.com).
 references:
-  - https://www.crowdstrike.com
-  - https://www.elastic.co/security-labs
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/
+  - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

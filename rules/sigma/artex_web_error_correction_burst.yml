@@ -6,7 +6,8 @@ description: >
   (e.g., /.env, shell.php, cmd.jsp) via programmatic HTTP clients, commonly observed at the
   culmination of an ARTEX LLM error-correction probing loop.
 references:
-  - https://cloud.google.com/blog/topics/threat-intelligence
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
+  - https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

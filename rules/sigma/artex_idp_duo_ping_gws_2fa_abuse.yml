@@ -6,8 +6,9 @@ description: >
   and 2-Step Verification (2SV) disabling across Duo Security, PingFederate/PingID,
   and Google Workspace Reports API audit logs.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
   - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
+  - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
 author: ARTEX Defensive Research Workbench
 date: 2026-11-21
 tags:

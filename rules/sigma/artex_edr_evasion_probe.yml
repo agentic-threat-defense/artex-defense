@@ -6,7 +6,9 @@ description: >
   services, a precursor step commonly embedded in autonomous agentic intrusion
   workflows (such as ARTEX) before payload execution.
 references:
-  - https://www.crowdstrike.com
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
+  - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

@@ -5,8 +5,9 @@ description: >
   Detects network connections to port 8787 or process/staging indicators associated
   with ARTEX, ScopeWeaver, or related autonomous agentic offensive frameworks.
 references:
-  - https://www.ic3.gov
-  - https://cloud.google.com/blog/topics/threat-intelligence
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
+  - https://baldur.dk/blog/artex-go-hack-yourself/
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

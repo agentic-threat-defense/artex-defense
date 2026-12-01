@@ -6,7 +6,9 @@ description: >
   interact.sh) or HTTP requests carrying norma agent harness indicators observed in
   ARTEX campaigns.
 references:
-  - https://blog.talosintelligence.com
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks
+  - https://github.com/ThreatDefence/agentic-attack-detections
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:

@@ -6,7 +6,7 @@ description: >
   and initContainers) with host namespace escape settings combined with inline base64 shell
   payloads or Active Directory / EFSRPC / SQL coercion and relay tooling.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
   - https://kubernetes.io/docs/concepts/security/pod-security-standards/
 author: ARTEX Defensive Research Workbench
 date: 2026-11-22

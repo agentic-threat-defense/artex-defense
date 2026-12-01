@@ -5,7 +5,8 @@ description: >
   Detects automated scanner or headless agentic probing against Palo Alto GlobalProtect
   and F5 BIG-IP APM/TMUI/iControl REST endpoints.
 references:
-  - https://www.ic3.gov
+  - https://www.ic3.gov/CSA/2026/261113.pdf
+  - https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:
