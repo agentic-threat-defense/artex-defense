@@ -536,3 +536,40 @@ def test_athar_v050_redirect_stub_and_opx_indicators_present() -> None:
             "RedCell",
         )
     )
+
+
+def test_elastic_durable_top5_esql_pack_passes_hygiene() -> None:
+    """Verify generic ECS Top-5 Durable ES|QL pack obeys Lucene Automaton & cross-cluster cast rules."""
+    import re
+
+    esql_raw = (RULES_ROOT / "queries" / "elastic_durable_aof_esql.esql").read_text(encoding="utf-8")
+    esql_code = "\n".join(ln for ln in esql_raw.splitlines() if not ln.lstrip().startswith("//"))
+    assert 'RLIKE "(?i)' not in esql_code, "ES|QL Lucene Automaton RLIKE does not support (?i)"
+    assert "(?:" not in esql_code, "ES|QL Lucene Automaton RLIKE does not support non-capturing (?:...) groups"
+    assert "(?<!" not in esql_code and "(?=" not in esql_code, "ES|QL RLIKE does not support lookarounds"
+    # Lucene RegExp treats unescaped &, <, > as intersection/numeric-interval operators and rejects empty |)
+    for rlike_pat in re.findall(r'RLIKE\s+"((?:\\.|[^"\\])*)"', esql_code):
+        for bad_op in ("|&", "<&", ">&", "&&", "|)", '\\"'):
+            assert bad_op not in rlike_pat, f"Unsafe Lucene RegExp construct {bad_op!r} inside RLIKE: {rlike_pat}"
+    assert '"*\\\\?artex=*"' in esql_code, "ES|QL LIKE must escape literal ? as \\? so ?artex= does not match partex="
+    assert "TO_STRING(destination.port)" in esql_code, "NetFlow port IN() must cast via TO_STRING() for cross-cluster safety"
+    assert "TO_IP(destination.ip)" in esql_code, "NetFlow CIDR_MATCH must cast via TO_IP() for cross-cluster safety"
+    assert "TO_INTEGER(http.response.status_code)" in esql_code, "HTTP status must cast via TO_INTEGER()"
+    assert "COALESCE(TO_STRING(" in esql_code and "COALESCE(TO_LONG(" in esql_code, (
+        "Cross-cluster COALESCE() calls must cast fields inside COALESCE() to avoid type-mismatch errors"
+    )
+    assert '"100.64.0.0/10"' in esql_code and '"::1/128"' in esql_code, (
+        "NetFlow rule must exclude RFC 6598 CGNAT (100.64.0.0/10) and non-routable IPv6 CIDRs"
+    )
+    assert "DATE_TRUNC(" in esql_code
+    for marker in (
+        "1. [WEB / HTTP]",
+        "2. [WEB / HTTP]",
+        "3. [NETFLOW / NETWORK]",
+        "4. [ENDPOINT]",
+        "5. [CLOUD IAM]",
+    ):
+        assert marker in esql_raw, f"Missing Top-5 durable ES|QL section: {marker}"
+    assert "tanium" in esql_code.lower() and "metadata.google.internal" in esql_code
+    assert "aws.cloudtrail.user_identity.session_context.creation_date IS NOT NULL" in esql_code
+    assert 'NOT (key_id LIKE "AKIA*")' in esql_code and "console" in esql_code
