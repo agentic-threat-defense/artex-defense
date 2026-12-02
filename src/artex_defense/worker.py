@@ -43,11 +43,16 @@ class GemmaWorker:
         self,
         base_url: str | None = None,
         model: str | None = None,
-        timeout: float = 180.0,
+        timeout: float | None = None,
     ) -> None:
         raw_url = base_url or os.environ.get("ARTEX_OLLAMA_URL", DEFAULT_OLLAMA_URL)
         self.base_url = _validate_ollama_url(raw_url)
         self.model = model or os.environ.get("ARTEX_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+        if timeout is None:
+            env_timeout = os.environ.get("ARTEX_OLLAMA_TIMEOUT", "").strip()
+            timeout = float(env_timeout) if env_timeout else 180.0
+        if timeout <= 0:
+            raise ValueError(f"Ollama timeout must be positive, got {timeout}")
         self.timeout = timeout
 
     def health_check(self) -> dict[str, Any]:

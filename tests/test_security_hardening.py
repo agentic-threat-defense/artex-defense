@@ -669,6 +669,56 @@ def test_cli_triage_and_correlate_stage1_flag_parity(tmp_path: Path, monkeypatch
     saved = json.loads(out_json.read_text(encoding="utf-8"))
     assert saved["triaged_count"] == 1
 
+    # 3. `triage` must skip info (<50) crawler windows by default and prioritize higher risk scores first
+    mixed_log = tmp_path / "mixed_risk.log"
+    crawler_ts = [
+        "05:10:00", "05:10:07", "05:10:11", "05:10:23", "05:10:29",
+        "05:10:38", "05:10:44", "05:10:57", "05:11:03", "05:11:19",
+    ]
+    lines = [
+        f'198.51.100.20 - - [02/Dec/2026:{ts} +0000] "GET /missing-{i} HTTP/1.1" 404 12 "-" "Crawler/1.0"'
+        for i, ts in enumerate(crawler_ts)
+    ]
+    lines.append(
+        '198.51.100.99 - - [02/Dec/2026:05:11:00 +0000] "GET /api/v1/internal/credential-export HTTP/1.1" 403 21 "-" "Mozilla/5.0"'
+    )
+    mixed_log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    dispatched_hosts: list[str] = []
+
+    def fake_triage_host(self: GemmaWorker, window, *, storyline=None) -> TriageVerdict:
+        dispatched_hosts.append(window.source_host)
+        return TriageVerdict(
+            window_id=window.window_id,
+            severity="high",
+            likelihood_agentic="possible",
+            summary="Test verdict.",
+            mitre_techniques=["T1595"],
+            key_evidence=["Evidence"],
+            false_positive_considerations=["Crawler"],
+            recommended_next_queries=["Pivot"],
+        )
+
+    monkeypatch.setattr(GemmaWorker, "triage_window", fake_triage_host)
+    res_default = runner.invoke(
+        app,
+        ["triage", str(mixed_log), "--canary-path", "/api/v1/internal/credential-export"],
+    )
+    assert res_default.exit_code == 0, res_default.output
+    assert dispatched_hosts == ["198.51.100.99"], "Default --min-score 50 must skip Risk 25 info crawler"
+
+    dispatched_hosts.clear()
+    res_all = runner.invoke(
+        app,
+        ["triage", str(mixed_log), "--canary-path", "/api/v1/internal/credential-export", "--min-score", "0"],
+    )
+    assert res_all.exit_code == 0, res_all.output
+    assert dispatched_hosts == ["198.51.100.99", "198.51.100.20"], "Must sort highest risk_score first"
+
+    # 4. ARTEX_OLLAMA_TIMEOUT env override
+    monkeypatch.setenv("ARTEX_OLLAMA_TIMEOUT", "300")
+    assert GemmaWorker().timeout == 300.0
+
 
 def test_tier1_edge_mitigation_pack_hygiene() -> None:
     for script in (

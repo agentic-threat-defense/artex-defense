@@ -417,6 +417,13 @@ def triage(
         None, "--canary-token", help="Operator-planted honey credential/token (>=8 chars) that triggers deterministic Risk 100 alerts (repeatable)."
     ),
     max_windows: int = typer.Option(5, help="Maximum flagged windows to send to Gemma 4."),
+    min_score: int = typer.Option(
+        50,
+        "--min-score",
+        min=0,
+        max=100,
+        help="Minimum Stage 1 risk score to dispatch to Gemma 4 (default 50 skips low-confidence info/crawler windows; use 0 for all).",
+    ),
     model: str | None = typer.Option(None, "--model", help="Override Ollama model name."),
     out: Path | None = typer.Option(None, "--out", help="Write full triage report JSON to file."),
 ) -> None:
@@ -435,8 +442,30 @@ def triage(
         return
 
     storylines = correlate_kill_chains(candidates)
+    eligible = sorted(
+        (c for c in candidates if c.risk_score >= min_score),
+        key=lambda c: (-c.risk_score, -c.cadence.event_count, c.window_id),
+    )
+    if not eligible:
+        console.print(
+            f"[green]{len(candidates)} Stage 1 window(s) found, all below --min-score {min_score} "
+            "(info tier); skipping LLM triage.[/green]"
+        )
+        if out:
+            empty_report = {
+                "source_file": str(log_file),
+                "total_candidates": len(candidates),
+                "min_score": min_score,
+                "storylines": [s.model_dump(mode="json") for s in storylines],
+                "triaged_count": 0,
+                "verdicts": [],
+            }
+            out.write_text(json.dumps(empty_report, indent=2), encoding="utf-8")
+            console.print(f"Saved triage report to [bold]{out}[/bold]")
+        return
+
     worker = GemmaWorker(model=model)
-    selected = candidates[:max_windows]
+    selected = eligible[:max_windows]
     verdicts = []
     for window in selected:
         console.print(f"Triaging [cyan]{window.window_id}[/cyan] ({', '.join(window.reasons)})...")
