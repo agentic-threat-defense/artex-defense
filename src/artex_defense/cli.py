@@ -122,12 +122,34 @@ def scan(
 @app.command()
 def correlate(
     log_file: Path = typer.Argument(..., exists=True, readable=True, help="Multi-surface telemetry log file."),
+    fmt: str = typer.Option("auto", "--format", "-f", help="Log format (auto-detected by default)."),
+    bucket_seconds: int = typer.Option(120, help="Aggregation bucket size in seconds."),
     horizon_minutes: int = typer.Option(180, help="Max compressed kill-chain correlation window in minutes."),
     long_horizon_days: int = typer.Option(30, help="Max multi-week shared-IP dormant-gap correlation window in days."),
+    scanner_ip: list[str] | None = typer.Option(
+        None, "--scanner-ip", help="Authorized scanner IP or CIDR to suppress generic burst cadence (repeatable)."
+    ),
+    trusted_proxy_ip: list[str] | None = typer.Option(
+        None, "--trusted-proxy-ip", help="Trusted L7 reverse-proxy IP or CIDR (skips TLS JA4 impersonation while keeping HTTP JA4H; repeatable)."
+    ),
+    canary_path: list[str] | None = typer.Option(
+        None, "--canary-path", help="Operator-planted honey HTTP route path that triggers deterministic Risk 100 alerts (repeatable)."
+    ),
+    canary_token: list[str] | None = typer.Option(
+        None, "--canary-token", help="Operator-planted honey credential/token (>=8 chars) that triggers deterministic Risk 100 alerts (repeatable)."
+    ),
     sanitize: bool = typer.Option(False, "--sanitize", help="Sanitize/defang storyline output."),
 ) -> None:
     """Run Stage 1 detection plus compressed (<3h) and long-horizon (<=30d) kill-chain correlation."""
-    candidates = scan_telemetry_file(log_file)
+    candidates = scan_telemetry_file(
+        log_file,
+        fmt=fmt,
+        bucket_seconds=bucket_seconds,
+        authorized_scanner_ips=scanner_ip,
+        trusted_proxy_ips=trusted_proxy_ip,
+        canary_paths=canary_path,
+        canary_tokens=canary_token,
+    )
     storylines = correlate_kill_chains(
         candidates, horizon_minutes=horizon_minutes, long_horizon_days=long_horizon_days
     )
@@ -381,12 +403,33 @@ def host_triage(
 def triage(
     log_file: Path = typer.Argument(..., exists=True, readable=True, help="Telemetry log file."),
     fmt: str = typer.Option("auto", "--format", "-f", help="Log format (auto-detected by default)."),
+    bucket_seconds: int = typer.Option(120, help="Aggregation bucket size in seconds."),
+    scanner_ip: list[str] | None = typer.Option(
+        None, "--scanner-ip", help="Authorized scanner IP or CIDR to suppress generic burst cadence (repeatable)."
+    ),
+    trusted_proxy_ip: list[str] | None = typer.Option(
+        None, "--trusted-proxy-ip", help="Trusted L7 reverse-proxy IP or CIDR (skips TLS JA4 impersonation while keeping HTTP JA4H; repeatable)."
+    ),
+    canary_path: list[str] | None = typer.Option(
+        None, "--canary-path", help="Operator-planted honey HTTP route path that triggers deterministic Risk 100 alerts (repeatable)."
+    ),
+    canary_token: list[str] | None = typer.Option(
+        None, "--canary-token", help="Operator-planted honey credential/token (>=8 chars) that triggers deterministic Risk 100 alerts (repeatable)."
+    ),
     max_windows: int = typer.Option(5, help="Maximum flagged windows to send to Gemma 4."),
     model: str | None = typer.Option(None, "--model", help="Override Ollama model name."),
     out: Path | None = typer.Option(None, "--out", help="Write full triage report JSON to file."),
 ) -> None:
     """Run Stage 1 pre-filter then dispatch flagged windows to local Gemma 4 for structured triage."""
-    candidates = scan_telemetry_file(log_file, fmt=fmt)
+    candidates = scan_telemetry_file(
+        log_file,
+        fmt=fmt,
+        bucket_seconds=bucket_seconds,
+        authorized_scanner_ips=scanner_ip,
+        trusted_proxy_ips=trusted_proxy_ip,
+        canary_paths=canary_path,
+        canary_tokens=canary_token,
+    )
     if not candidates:
         console.print("[green]No candidate windows flagged by Stage 1; skipping LLM triage.[/green]")
         return

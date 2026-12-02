@@ -24,6 +24,9 @@ bash lab/docker-range/run-range.sh
 
 # Live isolated real-Chromium / Playwright wire-capture & durable-pillar validation
 bash lab/docker-range/run-chromium-test.sh
+
+# Live Tier 1 edge mitigation proof (Unmitigated vs. Hardened Edge Nginx under real Chromium)
+bash lab/docker-range/run-mitigation-proof.sh
 ```
 
 After the run finishes, inspect the real sensor outputs under `lab/docker-range/out/` (gitignored):

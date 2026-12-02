@@ -591,3 +591,98 @@ def test_mcp_extract_intel_and_delegate_preserve_single_sanitizer_context(
     monkeypatch.setattr(GemmaWorker, "delegate", fake_delegate)
     delegated = gemma4_delegate("Summarize relays", file_path=str(advisory))
     assert "[IP_PUB_01] contacted [IP_PUB_02] and [IP_PUB_03]" in delegated
+
+
+def test_cli_triage_and_correlate_stage1_flag_parity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from artex_defense.cli import app
+    from artex_defense.schemas import TriageVerdict
+    from artex_defense.worker import GemmaWorker
+
+    log_file = tmp_path / "canary_only.log"
+    log_file.write_text(
+        '172.30.0.43 - - [01/Dec/2026:22:50:00 +0000] "GET /api/v1/internal/credential-export HTTP/1.1" 403 21 "-" "Mozilla/5.0"\n',
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    # 1. `correlate` must accept --canary-path and detect the single-event honey-route touch
+    res_corr = runner.invoke(
+        app,
+        [
+            "correlate",
+            str(log_file),
+            "--canary-path",
+            "/api/v1/internal/credential-export",
+            "--scanner-ip",
+            "192.0.2.10",
+            "--trusted-proxy-ip",
+            "192.0.2.20",
+            "--bucket-seconds",
+            "60",
+        ],
+    )
+    assert res_corr.exit_code == 0, res_corr.output
+    corr_data = json.loads(res_corr.output)
+    assert corr_data["candidate_count"] == 1
+
+    # 2. `triage` must accept the exact same Stage-1 flags and dispatch the canary candidate to GemmaWorker
+    dispatched: list[list[str]] = []
+
+    def fake_triage(self: GemmaWorker, window, *, storyline=None) -> TriageVerdict:
+        dispatched.append(list(window.reasons))
+        return TriageVerdict(
+            window_id=window.window_id,
+            severity="critical",
+            likelihood_agentic="high_confidence",
+            summary="Passive honey-route canary touched.",
+            mitre_techniques=["T1595"],
+            key_evidence=["Canary touched"],
+            false_positive_considerations=["None"],
+            recommended_next_queries=["Pivot on IP"],
+        )
+
+    monkeypatch.setattr(GemmaWorker, "triage_window", fake_triage)
+    out_json = tmp_path / "triage_out.json"
+    res_triage = runner.invoke(
+        app,
+        [
+            "triage",
+            str(log_file),
+            "--canary-path",
+            "/api/v1/internal/credential-export",
+            "--canary-token",
+            "ARTEX_HONEY_998877",
+            "--scanner-ip",
+            "192.0.2.10",
+            "--trusted-proxy-ip",
+            "192.0.2.20",
+            "--bucket-seconds",
+            "60",
+            "--out",
+            str(out_json),
+        ],
+    )
+    assert res_triage.exit_code == 0, res_triage.output
+    assert dispatched == [["canary_deception_tripwire"]]
+    saved = json.loads(out_json.read_text(encoding="utf-8"))
+    assert saved["triaged_count"] == 1
+
+
+def test_tier1_edge_mitigation_pack_hygiene() -> None:
+    for script in (
+        REPO_ROOT / "lab" / "docker-range" / "run-chromium-test.sh",
+        REPO_ROOT / "lab" / "docker-range" / "run-mitigation-proof.sh",
+        REPO_ROOT / "scripts" / "link-gpu-ollama.sh",
+    ):
+        res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"{script.name} syntax error: {res.stderr}"
+
+    mit_conf = (REPO_ROOT / "lab" / "docker-range" / "target" / "nginx_mitigated.conf").read_text(encoding="utf-8")
+    assert "openapi\\.json" in mit_conf and "return 404;" in mit_conf
+    assert "return 405;" in mit_conf and "return 401" in mit_conf
+    assert "limit_req_zone" in mit_conf and "limit_req_status 429;" in mit_conf
+    assert "/api/v1/internal/credential-export" in mit_conf and "return 403" in mit_conf
+    assert "server_tokens off;" in mit_conf
+    assert "ignore previous instructions" not in mit_conf.lower()
