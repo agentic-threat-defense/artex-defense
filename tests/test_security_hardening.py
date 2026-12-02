@@ -700,7 +700,8 @@ def test_tier2_digitalocean_passive_sensor_kit_hygiene() -> None:
     assert "PasswordAuthentication no" in cloud_init_raw
     assert "01-sensor-hardening.conf" in cloud_init_raw
     assert "chmod 0755 /var/log/sensor" in cloud_init_raw
-    assert "UMask=0027" in cloud_init_raw
+    assert "groups: [adm, nogroup]" in cloud_init_raw
+    assert "UMask=0022" in cloud_init_raw
     assert "defer: true" in cloud_init_raw
     assert "REPLACE_WITH_YOUR_SSH_PUBLIC_KEY" in cloud_init_raw
     assert "-W 24" in cloud_init_raw, "tcpdump must cap rotating PCAP ring size to protect droplet disk"

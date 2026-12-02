@@ -34,7 +34,7 @@ users:
     gecos: Unprivileged Read-Only Sensor Log Pull User
     shell: /bin/bash
     lock_passwd: true
-    groups: [adm]
+    groups: [adm, nogroup]
     ssh_authorized_keys:
       - REPLACE_WITH_YOUR_SSH_PUBLIC_KEY
 
@@ -226,7 +226,7 @@ write_files:
 
       [Service]
       Type=simple
-      UMask=0027
+      UMask=0022
       ExecStart=/bin/bash -c 'IFACE=$(ip route show default | awk "/default/ {print \$5; exit}"); exec /usr/bin/tcpdump -i "${IFACE:-eth0}" -n -s 0 -U -G 3600 -W 24 -Z nobody -w /var/log/sensor/pcap/sensor_%%Y%%m%%d_%%H%%M%%S.pcap "tcp port 80 or tcp port 443"'
       Restart=always
       RestartSec=5
