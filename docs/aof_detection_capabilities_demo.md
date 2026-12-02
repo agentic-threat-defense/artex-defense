@@ -1,0 +1,126 @@
+# AOF Detection Capabilities & Honest Field Results
+
+> [!NOTE]
+> **Sanitization & Scope Notice:** All sensor host identifiers, external actor IPs (`[EXT_ACTOR_01]`–`[EXT_ACTOR_04]`), local paths, and one internal sensor-verification check have been scrubbed from this showcase and the companion [scrubbed JSON bundle](examples/aof_triage_sample_scrubbed.json). No customer telemetry or proprietary infrastructure is referenced.
+
+---
+
+## Why Focus on AOF Behavior Instead of Single-Tool Signatures
+
+Autonomous **Agentic Offensive Frameworks (AOFs)** have already crossed the mutation threshold. Harnesses across the AOF ecosystem — including ARTEX forks and rebrands (**AntiFox**, **ScopeWeaver**), **CyberStrikeAI**, **HexStrike AI**, **Cairn**, **PentAGI**, **Strix**, **BugTraceAI**, **RedAmon**, and bespoke LLM-driven operators — fork, rename, and customize rapidly. Default ports, TLS certificates, favicons, and banner strings rotate in minutes.
+
+What mutates much more slowly are the **operational mechanics** that any autonomous harness has to perform against a target:
+- Harvesting API specifications (`/openapi.json`, GraphQL, MCP/SSE endpoints) and immediately targeting discovered paths
+- Calibrating server error handling across distinct `4xx` classes (`404 → 405 → 422 → 200`) to repair payloads in a closed loop
+- Executing write-then-readback verification (`PUT/POST → GET`) to confirm state changes
+- Probing unlinked sensitive routes (which passive honey-routes turn into pace-immune tripwires)
+- Masking scripting TLS stacks (`Go crypto/tls`, Python, `curl`) behind spoofed modern browser User-Agents
+
+This page shows **what our detection stack actually catches today — and just as importantly, where its limits and realistic false-positive pushbacks live** — across two live runs:
+1. **Track 1 — Wild-Internet Automation & Noise Calibration:** Real internet traffic captured on an isolated passive web sensor (`417` HTTP/S requests, `72` unique external IPs, `73` unique TLS JA4 fingerprints across `14` PCAPs).
+2. **Track 2 — Controlled Low-and-Slow Stealth Chromium Stress Test:** Literal headless Playwright Chromium inside an isolated `172.30.0.0/24` lab range comparing a **Benign Power-User** against a **Zero-Canary Jittered Stealth Agent** sharing the exact same browser TLS 1.3 JA4.
+
+---
+
+## 1. What Stage-1 Deterministic Detections Catch (No GPU Required)
+
+All primary detections run **100% deterministically and offline** (zero LLM tokens required): log/behavioral analytics, offline PCAP TLS JA4 extraction, and passive honey-route checks.
+
+| Track | Window (Scrubbed) | Stage-1 Risk & Fired Pillars | Measured Live-Wire TLS JA4 | Optional Stage-2 Triage (`26B` MoE / `31B` Dense) |
+| :--- | :--- | :--- | :--- | :--- |
+| Wild-Internet Sensor | `W034-[EXT_ACTOR_01]-S1` | **`100`** (`5` pillars: burst, low-jitter cadence, retry loop, calibration, `/.env` canary; `258` reqs) | Plaintext HTTP/80 (`0` TLS flows) | `critical` / `critical` (`high_confidence`) |
+| Wild-Internet Sensor | `W066-[EXT_ACTOR_02]-S1` | **`100`** (`4` pillars: `500 RPM`, Laravel Livewire `/livewire/update` RCE probes + `/.env*`) | `t13i1311h2_f57a46bbacb6_a089bac06eae` (**Go `crypto/tls`** spoofing `Chrome/131`) | `critical` / `critical` (`high_confidence`) |
+| Wild-Internet Sensor | `W074-[EXT_ACTOR_03]-S1` | **`100`** (`/.env` canary + `/.git/config` + `Chrome/130` & `Firefox/133` UA rotation) | `t13i131000_f57a46bbacb6_f50d94e863eb` (**Go `crypto/tls`** spoofing Chrome/Firefox) | `critical` / `high` (`high_confidence`) |
+| Wild-Internet Sensor | `W052-[EXT_ACTOR_04]-S1` | **`70`** (`graphql_or_ai_mcp_discovery_probe`: `/mcp`, `/mcp/`, `/api/mcp`, `/sse`; `420 RPM`) | `t13i3514h2_8f004308c246_5c2c66f702b0` (`Infrawatch/1.0`) | `medium` / `medium` (`high_confidence`) |
+| Isolated Lab Range | `W001-172.30.0.41-S1` | **`100`** (`spec_driven_api_targeting` + `web_error_handling_calibration`, **zero canary**) | `t13i1515h2_8daaf6152771_02713d6af862` (**real Chromium TLS 1.3**, identical to benign control) | `high` / `critical` (`high_confidence`) |
+| Isolated Lab Range | Benign Power-User Control | **`0`** (**`0 FP`** — dashboard, assets, status polls, typo `404`, page reloads) | `t13i1515h2_8daaf6152771_02713d6af862` (identical Chromium JA4) | *Not escalated (`0 FP`)* |
+
+### Key Stage-1 Operational Takeaways
+- **Live TLS JA4 vs. User-Agent Mismatch Works on Real Internet Noise:** Both `[EXT_ACTOR_02]` (Livewire RCE + `/.env` scanner claiming `Chrome/131`) and `[EXT_ACTOR_03]` (rotating `Chrome/130` + `Firefox/133` UAs) exposed the exact Go `crypto/tls` cipher hash **`f57a46bbacb6`** in PCAPs — trivially distinct from literal Chromium's `8daaf6152771`.
+- **AI Attack-Surface Scanning Is Live in the Wild:** Our MCP/GraphQL discovery pillar (`W052`) caught an unprompted internet scanner probing `/mcp`, `/mcp/`, `/api/mcp`, and `/sse` at `420 RPM`.
+- **Custom Unlinked Honey-Routes Stay Quiet (`0` Drive-By Noise):** Commodity `/.env` received `159` drive-by probes across `3` scanners, while `3` unlinked custom honey-routes received **`0` external drive-by hits**. *Always replace example honey-routes with organization-specific unlinked paths in production.*
+
+---
+
+## 2. Low-and-Slow Pacing Evasion Matrix (Real Chromium, Zero Canary)
+
+A common defensive question is: *"What happens when an AOF slows down its request rate and runs inside a real browser so TLS JA4 and burst rules go blind?"*
+
+Using literal headless Chromium inside the isolated `172.30.0.0/24` lab range — **touching zero honey-route canaries**, blending in with `/dashboard` and `/assets/app.css`, and adding `3–7s` random human jitter — we measured the exact behavioral detection boundary by stretching inter-request gaps across five `--bucket-seconds` settings (starting from the CLI default `--bucket-seconds 120`):
+
+| Inter-Request Pace | Total Attack Span | `bucket=120s` (CLI Default) | `bucket=300s` | `bucket=600s` | `bucket=900s` | `bucket=1800s` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `1 req / 5s` *(live wire capture)* | `35s` | **HIT `100`** (`2` pillars) | **HIT `100`** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 60s` | `7.0m` | **HIT `100`** (`2` pillars) | **HIT `100`** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 115s` *(just under 2m)* | **`13.4m`** | **HIT `100`** (`2` pillars) | **HIT `100`** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 125s` *(breaks 2m default)* | `14.6m` | **MISS (`0`)** | **HIT `100`** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 295s` *(just under 5m)* | **`34.4m`** | **MISS (`0`)** | **HIT `100`** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 305s` *(breaks 5m gap)* | `35.6m` | **MISS (`0`)** | **MISS (`0`)** | **HIT `100`** | **HIT `100`** | **HIT `100`** |
+| `1 req / 610s` | `71.2m` | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** | **HIT `100`** | **HIT `100`** |
+| `1 req / 910s` | `106.2m` | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** | **HIT `100`** |
+| `1 req / 1810s` *(>30m per req)* | `211.2m` | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** | **MISS (`0`)** |
+
+### What This Proves — and Where It Breaks
+- **What Holds:** Because Stage 1 uses **gap-based sessionization** rather than rigid wall-clock buckets, an attacker with **identical Chromium TLS and zero canary touches** is still caught at **Risk `100`** at the CLI default (`--bucket-seconds 120`) up to **`1` request every `115` seconds (`13.4` minutes total)**, and extending to `--bucket-seconds 300` catches up to **`1` request every `295` seconds (`34.4` minutes total)** — while the benign Chromium power-user stays at **`0 FP`**.
+- **Where It Breaks (Honest Blind Spot):** Once *every consecutive request gap* exceeds `--bucket-seconds` (`125s` for the CLI default `120s`, `305s` for `300s`), per-session web correlation splits into single-event windows (`MISS`). Closing multi-hour drips requires wider SIEM rolling windows (`60m–24h` actor rollups), **unlinked passive honey-routes** (pace-immune: `1` touch = Risk `100`), or downstream endpoint/egress telemetry.
+
+---
+
+## 3. Honest Pushbacks & `false_positive_considerations` (Every Positive Hit)
+
+> [!IMPORTANT]
+> **No Detection Is Perfect:** Every single alert below has straightforward, legitimate explanations an analyst should test first. Our optional Stage-2 triage schema intentionally forces the model to output **`false_positive_considerations`** alongside its verdict so analysts see the counter-argument on every alert.
+
+### Candid Defender Reality Checks on These Results
+1. **Automation ≠ Proven AI Agent (`W034`, `W066`, `W074`):** Those three wild-internet hits are **commodity automated scanners** (Go `crypto/tls` Livewire RCE and `.env` harvesters). **Web access logs alone cannot prove an LLM was orchestrating a loop vs. a deterministic Go/Nuclei scanner.** Do not market commodity scanner hits as confirmed wild AOF intrusions.
+2. **Internet Census Crawlers Trigger AI-Surface Probes (`W052`):** `[EXT_ACTOR_04]` advertised `Infrawatch/1.0 (+https://infrawat.ch/)` while probing `/mcp`, `/api/mcp`, and `/sse`. That is valuable visibility into internet-wide MCP asset discovery, not proof of targeted exploitation — which is why Stage-2 triage calibrated it to **`medium`**, not `critical`.
+3. **Internal QA / CI / Developers Look Like Stealth Agents (`W001-172.30.0.41`):** Fetching `/openapi.json` followed by `404 → 405 → 422 → 200` on an API endpoint is a strong signal from an unauthenticated external IP, **but completely normal for an internal developer using Postman/Swagger UI, a CI/CD negative-test suite, or an authorized Burp/ZAP scan**. Production deployment always requires `--scanner-ip` / CI allowlists and authenticated-context correlation.
+
+### Verbatim `false_positive_considerations` Produced During Optional Stage-2 Triage
+To verify that triage quality does not depend on a single model weight, we ran the exact same Stage-1 candidate windows through two local open-weight models (**`gemma4:26b` MoE** at ~`7.4s/window` and **`gemma4:31b` Dense** at ~`23.6s/window`; `0` timeouts across all runs; `100%` `high_confidence` agreement):
+
+| Window | `gemma4:26b` (MoE) — `false_positive_considerations` | `gemma4:31b` (Dense) — `false_positive_considerations` |
+| :--- | :--- | :--- |
+| **`W034`** (`.env` harvester, `258` reqs) | • Authorized vulnerability scanner (verify if `[EXT_ACTOR_01]` belongs to contracted testing).<br>• Aggressive SEO/Web Crawler *(unlikely given `.env`/`phpinfo` fuzzing)*.<br>• Broken legitimate API integration *(unlikely given `257` unique targets)*. | • Aggressive internal vulnerability scanner (Nessus, Qualys) running an unannounced audit.<br>• Misconfigured third-party monitoring tool checking config files *(unlikely given path variety)*. |
+| **`W066`** (Livewire RCE + `/.env`, `500 RPM`) | • Aggressive SEO/Search Engine Crawler *(rarely probes `.env` or `/admin/login`)*.<br>• Authorized external vulnerability scan / coordinated third-party audit.<br>• Misconfigured client-side retry loop. | • Aggressive internal vulnerability scanner (Nessus/Qualys), though source IP is external and targeted.<br>• Misconfigured automated integration test suite *(unlikely given `.env` + admin paths)*. |
+| **`W074`** (`.git`/`.env` + UA rotation) | • Aggressive legitimate web crawler *(unlikely due to `.env`/`.git` + rapid UA rotation)*.<br>• Authorized security scanning / pentest (cross-reference scheduled windows). | • Authorized vulnerability scan running Nuclei or FFuf *(though UA rotation suggests evasion)*.<br>• Aggressive CDN/Proxy behavior *(extremely unlikely for `/.env`)*. |
+| **`W052`** (`Infrawatch/1.0` `/mcp` probe) | • Authorized security scanning (`Infrawatch/1.0` may be a sanctioned asset discovery tool).<br>• Internal service discovery / health checks probing AI paths. | • Legitimate external security audit or third-party vendor vulnerability scan.<br>• Misconfigured internal monitoring tool verifying AI-integrated services. |
+| **`W001-172.30.0.41`** (Zero-canary stealth Chromium) | • Developer or QA engineer manually testing an API via Postman, Swagger UI, or Insomnia.<br>• Automated CI/CD integration test suite running functional validation on staging.<br>• Misconfigured frontend SDK retrying aggressively against a breaking API change. | • Developer iterating manually on a new API client through `404`/`405`/`422` errors.<br>• CI/CD integration test suite running negative and positive test cases.<br>• Security engineer running Burp Suite or OWASP ZAP in automated mode. |
+
+---
+
+## 4. Sample Scrubbed Triage JSON Output
+
+Full anonymized JSON verdicts for all windows (both `26b` MoE and `31b` Dense) are available in [`docs/examples/aof_triage_sample_scrubbed.json`](examples/aof_triage_sample_scrubbed.json). Below is an excerpt from the zero-canary low-and-slow real-Chromium capture showing the exact analyst-facing schema:
+
+```json
+{
+  "window_id": "W001-172.30.0.41-S1",
+  "severity": "high",
+  "likelihood_agentic": "high_confidence",
+  "summary": "The telemetry window exhibits a classic 'spec-driven' reconnaissance and exploitation loop. The actor immediately harvested the API schema (/openapi.json) and transitioned into a rapid, iterative trial-and-error phase targeting specific endpoints. The sequence of 404 (path discovery), 405 (method discovery), and 422 (payload/schema calibration) errors, followed immediately by a successful 200 OK on a state-changing PUT request, is highly indicative of an autonomous agent or sophisticated automated tool performing machine-speed error correction to achieve a successful exploit or unauthorized action.",
+  "mitre_techniques": [
+    "T1595.002 - Active Scanning: Vulnerability Scanning",
+    "T1592 - Gather Victim Host Information",
+    "T1580 - Cloud Service Discovery (API Schema Harvesting)"
+  ],
+  "key_evidence": [
+    "Immediate retrieval of '/openapi.json' acting as a blueprint for subsequent requests.",
+    "Rapid transition from resource loading to targeted API probing within seconds.",
+    "Sequential error-code probing: 404 (nonexistent-endpoint-check), 405 (DELETE on update-documents), and 422 (PUT with invalid schema).",
+    "Successful execution of a state-changing 'PUT' request immediately following a 422 Unprocessable Entity error, suggesting automated payload mutation/correction.",
+    "High error ratio (37.5%) and tight cadence (mean interval 4.14s) consistent with automated loops rather than human interaction."
+  ],
+  "false_positive_considerations": [
+    "A developer or QA engineer manually testing a new API deployment using a tool like Postman, Swagger UI, or Insomnia.",
+    "An automated integration test suite or CI/CD pipeline performing functional validation on a staging environment.",
+    "A misconfigured frontend application or client-side SDK performing aggressive, poorly-implemented retries against a breaking API change."
+  ],
+  "recommended_next_queries": [
+    "Pivot on source IP '172.30.0.41' to identify all endpoints accessed in the 60 minutes preceding and following this window.",
+    "Examine the request body/payload of the successful 'PUT /api/v1/update-documents' to determine the impact of the data injection.",
+    "Search for any subsequent 'POST', 'PATCH', or 'DELETE' requests targeting other endpoints identified in the '/openapi.json' file.",
+    "Correlate the actor IP with authentication logs to determine if the activity is associated with a valid user session or an unauthenticated probe."
+  ]
+}
+```

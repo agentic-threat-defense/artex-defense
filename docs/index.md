@@ -11,7 +11,7 @@ Offline detection engineering, log triage, and behavioral hunting rules for **AR
 
 | Role | Recommended Starting Point |
 | :--- | :--- |
-| **CISOs, SOC Leads & Defenders** | [Executive & Technical AOF Defensive Guidance](aof_defensive_guidance.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and copy-ready KQL / CQL / EQL / SPL / Linux hunt queries. |
+| **CISOs, SOC Leads & Defenders** | [Executive & Technical AOF Defensive Guidance](aof_defensive_guidance.md) & [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md) — threat mechanics, real sanitized detection outputs (including `false_positive_considerations` and low-and-slow pacing boundaries), and tiered defensive options. |
 | **Detection Engineers** | [SOC SIEM Validation Playbook](soc_siem_validation_playbook.md) & [Production Adaptation Pack](production_adaptation_pack.md) — schema validation, 7-day shadow-mode baselines, NAT/proxy tuning, and deception canaries. |
 | **Threat Hunters & Network Analysts** | [JA4+ Agentic Hunting Guide](ja4_agentic_hunting_guide.md) & [Advanced Hunting Hypotheses](advanced_hunting_hypotheses.md) — wire-verified Go/Python/`curl` JA4/JA4H nuance, recording-proxy collapse, and TLS 1.3 causal loop hunting. |
 | **Blue Team & Architecture** | [Edge-to-Endpoint Hardening](edge_to_endpoint_hardening.md) & [ARTEX Threat Model](artex_threat_model.md) — perimeter, identity, cloud control-plane, and operator-host controls. |
@@ -27,7 +27,7 @@ All detection artifacts are maintained directly in the [`agentic-threat-defense/
 | Pack | Repository Location | Coverage |
 | :--- | :--- | :--- |
 | **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 21 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
-| **Compiled & Durable SIEM / Lakehouse Queries** | [`rules/queries/`](../rules/queries/) | 8 precompiled Sigma packs (`compiled_sigma/`: Elastic ES\|QL & Lucene, Microsoft KQL/MDE/ASIM, CrowdStrike CQL, Splunk SPL, SentinelOne S1QL) plus portable Top-5 Durable Behavioral packs for **Splunk SPL** (`splunk_durable_aof_detections.spl`) and **Databricks SQL** (`databricks_durable_aof_detections.sql`). |
+| **Compiled & Durable SIEM / Lakehouse Queries** | [`rules/queries/`](../rules/queries/) | 8 precompiled Sigma packs (`compiled_sigma/`: Elastic ES\|QL & Lucene, Microsoft KQL/MDE/ASIM, CrowdStrike CQL, Splunk SPL, SentinelOne S1QL) plus portable Top-5 Durable Behavioral packs for **Splunk SPL** (`splunk_durable_aof_detections.spl`), **Databricks SQL** (`databricks_durable_aof_detections.sql`), and **Elastic ES\|QL** (`elastic_durable_aof_esql.esql`). |
 | **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 27 Suricata SIDs (`9100001`–`9100027`) + 7 Zeek behavioral notices (HTTP 4xx calibration, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
 | **YARA Signatures** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX, ScopeWeaver, BLOODALCHEMY, and localized/adjacent AOF artifacts. |
 | **Tenable One / Nessus `.audit`** | [`rules/tenable/`](../rules/tenable/) | Bounded read-only host compliance packs (`8` Linux checks `ARTEX-LNX-01..08` + `6` Windows checks `ARTEX-WIN-01..06`), plus ASM/Cloud/Identity hunting guidance. |
@@ -65,4 +65,4 @@ python3 -m venv .venv
 ## Scope & Provenance
 
 - **Workbench vs. Live Production:** `artex-defense` is an offline detection-engineering workbench and single-case triage kit. In live SOC environments, deploy the compiled SIEM/XDR/network rules with per-entity rolling baselines rather than piping raw firehoses through a standalone CLI/LLM.
-- **Verification & Governance:** Review the [Real-World Uncurated Benchmark (615k Events)](real_world_benign_benchmark.md), [Blind Stress-Test Log](blind_stress_test_log.md), [Adversarial Review Board](ADVERSARIAL_REVIEW_BOARD.md), [Roadmap](ROADMAP.md), and [References & Acknowledgments](REFERENCES_AND_ACKNOWLEDGMENTS.md).
+- **Verification & Governance:** Review the [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md), [Real-World Uncurated Benchmark (615k Events)](real_world_benign_benchmark.md), [Blind Stress-Test Log](blind_stress_test_log.md), [Adversarial Review Board](ADVERSARIAL_REVIEW_BOARD.md), [Roadmap](ROADMAP.md), and [References & Acknowledgments](REFERENCES_AND_ACKNOWLEDGMENTS.md).

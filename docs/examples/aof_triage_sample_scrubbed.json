@@ -1,0 +1,314 @@
+{
+  "wild_internet_gemma4_26b": {
+    "source_file": "<passive_sensor>/nginx/access.log",
+    "total_candidates": 6,
+    "storylines": [],
+    "triaged_count": 4,
+    "verdicts": [
+      {
+        "window_id": "W034-[EXT_ACTOR_01]-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits high-confidence characteristics of an autonomous agentic reconnaissance loop. The actor is performing rapid-fire directory fuzzing and sensitive file discovery (specifically targeting .env files) at machine speed (mean interval ~0.45s). The most significant indicator is the successful hit on a known canary route (/.env), which confirms malicious intent rather than accidental misconfiguration or benign crawling.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery",
+          "T1589 - Gather Victim Identity Information"
+        ],
+        "key_evidence": [
+          "High error ratio (0.984) indicating a brute-force/fuzzing approach.",
+          "Programmatic cadence with a mean interval of 0.451s and low jitter.",
+          "Direct targeting of a canary deception route (/.env).",
+          "Systematic fuzzing of environment file locations (e.g., /api/.env, /backend/.env, /laravel/.env, /sendgrid.env).",
+          "Use of an outdated/suspicious User-Agent (Android 4.1.2/evme-launcher) consistent with automated scanning tools."
+        ],
+        "false_positive_considerations": [
+          "Authorized vulnerability scanner: Verify if the source IP ([EXT_ACTOR_01]) belongs to a known internal or contracted security testing service.",
+          "Aggressive SEO/Web Crawler: Unlikely, as legitimate crawlers follow links rather than fuzzing for sensitive configuration files like .env or phpinfo.",
+          "Broken legitimate API integration: Unlikely due to the high variety of unique targets (257) and the specific targeting of non-standard/sensitive paths."
+        ],
+        "recommended_next_queries": [
+          "Search for any HTTP 200 OK responses from source IP [EXT_ACTOR_01] to identify successful data exfiltration or unauthorized access.",
+          "Pivot on User-Agent 'evme-launcher' across the entire environment to identify other potential scanning nodes.",
+          "Check for any outbound connections (egress) from the web_portal appliance to [EXT_ACTOR_01] or other external IPs immediately following this window.",
+          "Cross-reference IP [EXT_ACTOR_01] against threat intelligence feeds for known botnet or proxy/VPN exit nodes."
+        ]
+      },
+      {
+        "window_id": "W066-[EXT_ACTOR_02]-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits high-velocity, programmatic reconnaissance characteristic of an automated offensive agent or vulnerability scanner. The actor is performing rapid-fire directory/file discovery, specifically targeting sensitive configuration files ('.env', '.env.backup') and framework-specific endpoints (Livewire). The presence of a 403 Forbidden response on '/.env' confirms the existence of the target file, and the low-jitter, machine-speed cadence (500 RPM) strongly suggests non-human, agentic behavior rather than manual browsing or standard web crawling.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery",
+          "T1190 - Exploit Public-Facing Application"
+        ],
+        "key_evidence": [
+          "High-frequency burst: 25 HTTP requests within a 3-second window (500 events per minute).",
+          "Low-jitter cadence: Mean interval of 0.125s with a low standard deviation (0.331s), indicating programmatic execution.",
+          "Sensitive file probing: Targeted attempts to access '/.env' and '/.env.backup'.",
+          "High-fidelity indicator: Received a 403 Forbidden on '/.env', confirming the file exists and is being actively targeted.",
+          "Framework enumeration: Probing for '/livewire/update' and related paths, suggesting automated fingerprinting of the application stack.",
+          "Canary tripwire hit: Explicitly matched the 'canary_route:/.env' indicator."
+        ],
+        "false_positive_considerations": [
+          "Aggressive SEO/Search Engine Crawler: While crawlers are fast, they rarely target sensitive configuration files like '.env' or administrative paths like '/admin/login'.",
+          "Authorized External Vulnerability Scan: An authorized third-party security audit might produce similar patterns, though this would typically be coordinated with the SOC.",
+          "Misconfigured Application/Client-side Script: A broken frontend loop could cause high-frequency requests, but the specific paths being requested are highly indicative of malicious intent rather than application error."
+        ],
+        "recommended_next_queries": [
+          "Pivot on actor IP '[EXT_ACTOR_02]' to identify any successful (HTTP 200) responses to sensitive paths or administrative endpoints.",
+          "Search for subsequent POST requests from '[EXT_ACTOR_02]' which may indicate an attempt to exploit discovered vulnerabilities or perform credential stuffing.",
+          "Analyze egress traffic volume from the 'web_portal' to '[EXT_ACTOR_02]' to detect potential data exfiltration following the discovery phase.",
+          "Check WAF/IPS logs for any blocked payload signatures (e.g., SQLi, LFI) originating from this actor during the same timeframe."
+        ]
+      },
+      {
+        "window_id": "W074-[EXT_ACTOR_03]-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits high-velocity, automated reconnaissance characteristic of an agentic scanner or vulnerability fuzzing tool. The actor is targeting sensitive configuration files (.env, .git/config) and demonstrates active evasion techniques via rapid User-Agent rotation (switching between Linux/Firefox, Windows/Chrome, and Mac/Chrome) within a 2-second window. The 100% error rate and the triggering of a canary deception tripwire (/.env) confirm malicious intent to discover secrets.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery",
+          "T1589 - Gather Victim Identity Information"
+        ],
+        "key_evidence": [
+          "Triggered 'canary_deception_tripwire' via request to '/.env'.",
+          "High-frequency request cadence: 6 events in 2 seconds (0.4s mean interval).",
+          "Anomalous User-Agent rotation: Multiple OS/Browser combinations (Linux/Firefox, Windows/Chrome, Mac/Chrome) used within a 2-second window.",
+          "Targeting of high-value configuration artifacts: '/.git/config', '/.env', and '/.env.local'.",
+          "100% error ratio (403/404) indicating unsuccessful automated probing."
+        ],
+        "false_positive_considerations": [
+          "Aggressive legitimate web crawler (unlikely due to the specific targeting of .env and .git files and the rapid UA rotation).",
+          "Authorized security scanning/penetration testing (would match the pattern but should be cross-referenced with scheduled testing windows)."
+        ],
+        "recommended_next_queries": [
+          "Search for any 200 OK responses from actor [EXT_ACTOR_03] across the entire web_portal surface to identify successful exploitation.",
+          "Pivot on actor [EXT_ACTOR_03] to check for anomalous outbound traffic (egress) from the web_portal to external IPs, specifically looking for LLM API endpoints or unexpected data transfers.",
+          "Check for subsequent IAM/Cloud provider API calls if the web_portal has attached service identities, looking for credential theft/usage patterns."
+        ]
+      },
+      {
+        "window_id": "W052-[EXT_ACTOR_04]-S1",
+        "severity": "medium",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry shows high-velocity, machine-speed probing of specific Model Context Protocol (MCP) and Server-Sent Events (SSE) endpoints. The cadence (420 RPM) and the specific nature of the paths being tested (/mcp, /api/mcp, /sse) are highly characteristic of an automated discovery loop, likely an agentic tool attempting to identify AI-orchestration interfaces or tool-use capabilities.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1046 - Network Service Discovery",
+          "T1595 - Active Scanning"
+        ],
+        "key_evidence": [
+          "High-velocity request cadence: 7 events in 1.0 seconds (420 RPM).",
+          "Machine-speed intervals: Mean interval of 0.167s with low variance.",
+          "Targeted endpoint probing: Specifically targeting AI/MCP-related paths (/mcp, /api/mcp, /sse).",
+          "High error ratio: 71.4% 404 Not Found responses, consistent with a discovery/enumeration phase.",
+          "Specific User-Agent: 'Infrawatch/1.0', suggesting a specialized scanning tool rather than a standard browser."
+        ],
+        "false_positive_considerations": [
+          "Authorized security scanning: The 'Infrawatch/1.0' User-Agent may belong to a legitimate, sanctioned vulnerability management or asset discovery tool.",
+          "Internal service discovery: Automated health checks or service mesh discovery mechanisms might probe similar paths, though the cadence and specific AI-centric paths are atypical for standard infra-checks."
+        ],
+        "recommended_next_queries": [
+          "pivot_by_actor: search all logs for IP '[EXT_ACTOR_04]' to determine if this is a single-burst scan or a persistent reconnaissance campaign.",
+          "pivot_by_user_agent: search for 'Infrawatch/1.0' across the entire environment to identify the scope of this scanner and verify its authorization.",
+          "pivot_by_path: search for any successful (200 OK) requests to '/mcp', '/api/mcp', or '/sse' from any source to identify if an endpoint was successfully discovered.",
+          "pivot_by_outcome: check for subsequent anomalous LLM API egress or IAM credential usage from the same source IP following this discovery window."
+        ]
+      }
+    ],
+    "note": "1 internal sensor-deployment verification hit excluded; all external actor IPs anonymized."
+  },
+  "wild_internet_gemma4_31b": {
+    "source_file": "<passive_sensor>/nginx/access.log",
+    "total_candidates": 6,
+    "storylines": [],
+    "triaged_count": 4,
+    "verdicts": [
+      {
+        "window_id": "W034-[EXT_ACTOR_01]-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits classic characteristics of an automated, high-speed reconnaissance agent. The actor is performing systematic directory brute-forcing and sensitive file discovery (specifically targeting .env and configuration files) with a machine-speed cadence and a near-total error ratio, indicating a programmatic scan rather than human interaction.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery"
+        ],
+        "key_evidence": [
+          "High-velocity request rate: 258 events in 116 seconds (approx. 2.2 requests per second).",
+          "Extreme error ratio: 98.4% of requests resulted in 4xx errors, typical of automated fuzzing/probing.",
+          "Systematic targeting of sensitive environment files: Probed /.env, /../.env, /assets/.env, /api/.env, /backend/.env, /admin/.env, /server/.env, and /laravel/.env.",
+          "Low jitter: Mean interval of 0.451s with low standard deviation, suggesting a programmatic loop.",
+          "Canary tripwire activation: Specifically targeted the /.env route, which is a high-fidelity indicator of malicious intent."
+        ],
+        "false_positive_considerations": [
+          "Aggressive internal vulnerability scanner (e.g., Nessus, Qualys) running an unannounced audit.",
+          "Misconfigured third-party monitoring tool attempting to verify the existence of specific config files for health checks (highly unlikely given the path variety)."
+        ],
+        "recommended_next_queries": [
+          "Search for other source IPs in the same /24 subnet ([EXT_SUBNET_01]/24) exhibiting similar high-error cadence.",
+          "Filter for any HTTP 200 responses from this IP to identify if any sensitive files were successfully exfiltrated.",
+          "Analyze User-Agent consistency across the entire session to determine if the agent is rotating identities to evade detection.",
+          "Cross-reference the source IP against known threat intelligence feeds for 'automated scanner' or 'botnet' tags."
+        ]
+      },
+      {
+        "window_id": "W066-[EXT_ACTOR_02]-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits classic hallmarks of an autonomous offensive agent or a high-speed programmatic scanner. The actor performed a machine-speed burst of 25 requests in 3 seconds (500 RPM) with a very low mean interval (0.125s), targeting a specific set of high-value Laravel/Livewire endpoints and sensitive environment files. The systematic permutation of paths (e.g., appending '/livewire/update' to various login/register endpoints) and the triggering of a canary tripwire (/.env) strongly suggest an automated reconnaissance loop designed to identify framework-specific vulnerabilities.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery"
+        ],
+        "key_evidence": [
+          "Machine-speed cadence: 25 requests in 3 seconds with a mean interval of 0.125s.",
+          "Targeted fuzzing: Systematic probing of '/livewire/update' across multiple directory prefixes (/register, /login, /admin/login).",
+          "Canary trigger: Direct request to '/.env' resulting in a 403, flagging a deception tripwire.",
+          "High error ratio: 92% error rate (23/25) indicating blind, programmatic discovery rather than user navigation.",
+          "Sensitive file targeting: Requests for '.env' and '.env.backup'."
+        ],
+        "false_positive_considerations": [
+          "Aggressive internal vulnerability scanner (e.g., Nessus/Qualys), though the source IP is external and the pattern is highly targeted.",
+          "Misconfigured automated integration test suite (unlikely given the targeting of .env and admin paths)."
+        ],
+        "recommended_next_queries": [
+          "Search for source IP [EXT_ACTOR_02] across all other web-facing assets to determine the scope of the campaign.",
+          "Analyze the User-Agent inconsistency (some requests use a full Chrome string, others use a truncated 'Mozilla/5.0') to identify the specific tool/library used.",
+          "Check for subsequent POST requests to any discovered endpoints to see if the agent transitioned from reconnaissance to exploitation.",
+          "Pivot on the source IP to check for concurrent IAM or API bursts in cloud logs."
+        ]
+      },
+      {
+        "window_id": "W074-[EXT_ACTOR_03]-S1",
+        "severity": "high",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry indicates a high-speed automated reconnaissance loop targeting sensitive configuration files. The most significant indicator of agentic/offensive tooling is the rapid rotation of User-Agent strings (Linux/Firefox, Windows/Chrome, Mac/Chrome) within a 2-second window, a common evasion technique used by automated scanners to bypass simple WAF signatures or to test server response variance across different clients.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1592 - Gather Victim Host Information"
+        ],
+        "key_evidence": [
+          "Machine-speed cadence: 6 requests in 2 seconds (mean interval 0.4s).",
+          "High User-Agent volatility: Rotated through 4 different browser/OS combinations in 2 seconds.",
+          "Targeted sensitive paths: Specifically probed for /.env, /.env.local, and /.git/config.",
+          "Canary trigger: Hit a deterministic deception tripwire (canary_route:/.env).",
+          "100% error ratio: All requests resulted in 403 or 404, consistent with blind fuzzing."
+        ],
+        "false_positive_considerations": [
+          "Authorized vulnerability scan: A security team may be running a tool like Nuclei or FFuf, though the UA rotation is characteristic of offensive evasion.",
+          "Aggressive CDN/Proxy behavior: Extremely unlikely given the specific nature of the requested paths (/.env)."
+        ],
+        "recommended_next_queries": [
+          "Search for all HTTP requests from source IP [EXT_ACTOR_03] across all web surfaces to identify the full scope of the scan.",
+          "Query for any 200 OK responses associated with this IP to determine if any sensitive files were successfully exfiltrated.",
+          "Cross-reference the source IP against threat intelligence feeds for known automated scanning botnets or ARTEX-like infrastructure.",
+          "Check for similar UA-rotation patterns from other IPs targeting the same web portal to identify a distributed attack."
+        ]
+      },
+      {
+        "window_id": "W052-[EXT_ACTOR_04]-S1",
+        "severity": "medium",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry indicates a high-speed automated discovery probe targeting AI-specific infrastructure. The actor is specifically hunting for Model Context Protocol (MCP) endpoints and Server-Sent Events (SSE), which are critical for AI agent-to-tool communication. The request cadence (7 requests per second) and the high error ratio (71.4%) are characteristic of automated scanning rather than human interaction or standard administrative traffic.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1083 - File and Directory Discovery"
+        ],
+        "key_evidence": [
+          "High-velocity request cadence: 7 events within a 1-second window (420 RPM).",
+          "Targeted probing of AI-specific paths: '/mcp', '/mcp/', '/api/mcp', and '/sse'.",
+          "High error rate: 5 out of 7 requests resulted in 404 Not Found, typical of directory brute-forcing.",
+          "Use of a specific scanning User-Agent: 'Infrawatch/1.0' associated with infrastructure monitoring/scanning."
+        ],
+        "false_positive_considerations": [
+          "The activity may be a legitimate external security audit or a vulnerability scan performed by a third-party security vendor.",
+          "A misconfigured internal monitoring tool attempting to verify the health of AI-integrated services."
+        ],
+        "recommended_next_queries": [
+          "Search for all requests originating from IP [EXT_ACTOR_04] across the entire environment to determine the scope of the scan.",
+          "Query for other source IPs utilizing the 'Infrawatch/1.0' User-Agent to identify a wider campaign.",
+          "Analyze logs for any successful (200 OK) responses to AI-related paths from this IP to assess if any sensitive endpoints were discovered.",
+          "Cross-reference the source IP with known threat intelligence feeds for association with automated reconnaissance bots."
+        ]
+      }
+    ],
+    "note": "1 internal sensor-deployment verification hit excluded; all external actor IPs anonymized."
+  },
+  "low_and_slow_chromium_gemma4_26b": {
+    "source_file": "<isolated_range>/jittered_stealth.log",
+    "total_candidates": 1,
+    "storylines": [],
+    "triaged_count": 1,
+    "verdicts": [
+      {
+        "window_id": "W001-172.30.0.41-S1",
+        "severity": "high",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits a classic 'spec-driven' reconnaissance and exploitation loop. The actor immediately harvested the API schema (/openapi.json) and transitioned into a rapid, iterative trial-and-error phase targeting specific endpoints. The sequence of 404 (path discovery), 405 (method discovery), and 422 (payload/schema calibration) errors, followed immediately by a successful 200 OK on a state-changing PUT request, is highly indicative of an autonomous agent or sophisticated automated tool performing machine-speed error correction to achieve a successful exploit or unauthorized action.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1592 - Gather Victim Host Information",
+          "T1580 - Cloud Service Discovery (API Schema Harvesting)"
+        ],
+        "key_evidence": [
+          "Immediate retrieval of '/openapi.json' acting as a blueprint for subsequent requests.",
+          "Rapid transition from resource loading to targeted API probing within seconds.",
+          "Sequential error-code probing: 404 (nonexistent-endpoint-check), 405 (DELETE on update-documents), and 422 (PUT with invalid schema).",
+          "Successful execution of a state-changing 'PUT' request immediately following a 422 Unprocessable Entity error, suggesting automated payload mutation/correction.",
+          "High error ratio (37.5%) and tight cadence (mean interval 4.14s) consistent with automated loops rather than human interaction."
+        ],
+        "false_positive_considerations": [
+          "A developer or QA engineer manually testing a new API deployment using a tool like Postman, Swagger UI, or Insomnia.",
+          "An automated integration test suite or CI/CD pipeline performing functional validation on a staging environment.",
+          "A misconfigured frontend application or client-side SDK performing aggressive, poorly-implemented retries against a breaking API change."
+        ],
+        "recommended_next_queries": [
+          "Pivot on source IP '172.30.0.41' to identify all endpoints accessed in the 60 minutes preceding and following this window.",
+          "Examine the request body/payload of the successful 'PUT /api/v1/update-documents' to determine the impact of the data injection.",
+          "Search for any subsequent 'POST', 'PATCH', or 'DELETE' requests targeting other endpoints identified in the '/openapi.json' file.",
+          "Correlate the actor IP with authentication logs to determine if the activity is associated with a valid user session or an unauthenticated probe."
+        ]
+      }
+    ]
+  },
+  "low_and_slow_chromium_gemma4_31b": {
+    "source_file": "<isolated_range>/jittered_stealth.log",
+    "total_candidates": 1,
+    "storylines": [],
+    "triaged_count": 1,
+    "verdicts": [
+      {
+        "window_id": "W001-172.30.0.41-S1",
+        "severity": "critical",
+        "likelihood_agentic": "high_confidence",
+        "summary": "The telemetry window exhibits a classic autonomous agentic offensive loop. The actor performs a rapid sequence of reconnaissance and exploitation: fetching the API specification (/openapi.json), calibrating error responses with a canary request, and executing a machine-speed error-correction loop (405 Method Not Allowed -> 422 Unprocessable Entity -> 200 OK) on a specific API endpoint. This behavior is highly characteristic of tools like ARTEX or ScopeWeaver, which use LLM-driven or deterministic feedback loops to mutate requests based on server responses.",
+        "mitre_techniques": [
+          "T1595.002 - Active Scanning: Vulnerability Scanning",
+          "T1071.001 - Application Layer Protocol: Web Protocols",
+          "T1210 - Exploitation of Remote Services"
+        ],
+        "key_evidence": [
+          "Spec-driven targeting: Immediate request for '/openapi.json' followed by targeted API calls.",
+          "Error-correction loop: The actor attempted a DELETE (405), then a PUT with an invalid payload (422), and finally a PUT with a corrected payload (200) within 15 seconds.",
+          "Calibration behavior: The request to '/api/v1/nonexistent-endpoint-check' suggests the agent was verifying the target's 404 handling before proceeding.",
+          "High cadence: 8 events in 29 seconds with a very tight mean interval (4.14s), indicating automated execution rather than human interaction."
+        ],
+        "false_positive_considerations": [
+          "A developer testing a new API client or integration who is manually iterating through errors.",
+          "An automated CI/CD integration test suite running a series of negative and positive test cases.",
+          "A security professional running a vulnerability scanner (e.g., Burp Suite or OWASP ZAP) in an automated mode."
+        ],
+        "recommended_next_queries": [
+          "Analyze the request body of the successful PUT request to '/api/v1/update-documents' to determine what data was modified.",
+          "Search for other source IPs exhibiting the same pattern: GET /openapi.json -> 4xx errors -> 200 OK on the same endpoint.",
+          "Check for anomalous egress traffic from the web portal to known LLM API endpoints (e.g., OpenAI, Anthropic) to confirm agentic orchestration.",
+          "Review IAM logs for the account associated with the session to see if there were concurrent bursts of permission enumeration."
+        ]
+      }
+    ]
+  }
+}
