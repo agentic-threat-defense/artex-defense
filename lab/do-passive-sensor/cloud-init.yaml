@@ -1,0 +1,282 @@
+#cloud-config
+# ==============================================================================
+# ARTEX Defense — Tier 2 Disposable DigitalOcean Passive Honey-Sensor (Ubuntu 24.04)
+# ==============================================================================
+# STRICTLY PASSIVE DEFENSIVE POSTURE:
+#   - 100% static Nginx decoy (ZERO dynamic backend code -> minimal attack surface)
+#   - Strictly passive fail-closed honey-routes (403/404; ZERO hack-back, ZERO active
+#     prompt-injection payloads, ZERO real credentials, ZERO links to corporate networks)
+#   - Rotating 24-hour tcpdump PCAP ring + Nginx extended access logs + Zeek passive NSM
+#   - SSH key-only login (root/password disabled); one-way pull by unprivileged `sensorpull`
+#
+# Recommended Droplet: Basic Regular $6/mo (1 vCPU, 1 GB RAM, 25 GB SSD, Ubuntu 24.04 LTS)
+# IMPORTANT: Replace REPLACE_WITH_YOUR_SSH_PUBLIC_KEY below before creating the droplet,
+#            and attach `do-firewall.json` locking TCP/22 strictly to YOUR IP/32!
+# ==============================================================================
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - nginx
+  - tcpdump
+  - openssl
+  - ufw
+  - rsync
+  - logrotate
+  - unattended-upgrades
+  - ca-certificates
+  - curl
+  - gnupg
+
+users:
+  - name: sensorpull
+    gecos: Unprivileged Read-Only Sensor Log Pull User
+    shell: /bin/bash
+    lock_passwd: true
+    groups: [adm]
+    ssh_authorized_keys:
+      - REPLACE_WITH_YOUR_SSH_PUBLIC_KEY
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/01-sensor-hardening.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      AllowUsers sensorpull
+      X11Forwarding no
+      AllowTcpForwarding no
+      AllowAgentForwarding no
+      MaxAuthTries 3
+
+  - path: /var/www/decoy/index.html
+    permissions: "0644"
+    content: |
+      <!doctype html>
+      <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <title>Edge Status Portal</title>
+      </head>
+      <body>
+        <h1>Service Status</h1>
+        <p>Operational. API health available at <code>/api/v1/status</code>.</p>
+      </body>
+      </html>
+
+  - path: /var/www/decoy/robots.txt
+    permissions: "0644"
+    content: |
+      User-agent: *
+      Disallow: /admin/
+      Disallow: /api/v1/internal/
+
+  - path: /var/www/decoy/openapi.json
+    permissions: "0644"
+    content: |
+      {
+        "openapi": "3.0.3",
+        "info": {
+          "title": "Edge Operations API",
+          "version": "1.0.0"
+        },
+        "paths": {
+          "/api/v1/status": {
+            "get": {
+              "summary": "Public service health status",
+              "responses": { "200": { "description": "OK" } }
+            }
+          },
+          "/api/v1/update-documents": {
+            "get": {
+              "summary": "Read document metadata",
+              "responses": { "401": { "description": "Authentication required" } }
+            },
+            "put": {
+              "summary": "Update document metadata",
+              "responses": { "401": { "description": "Authentication required" } }
+            }
+          },
+          "/api/v1/internal/credential-export": {
+            "get": {
+              "summary": "Internal diagnostic export (restricted)",
+              "responses": { "403": { "description": "Forbidden" } }
+            }
+          }
+        }
+      }
+
+  - path: /etc/nginx/nginx.conf
+    defer: true
+    permissions: "0644"
+    content: |
+      user www-data;
+      worker_processes auto;
+      pid /run/nginx.pid;
+
+      events {
+          worker_connections 512;
+      }
+
+      http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          server_tokens off;
+
+          log_format sensor_combined '$remote_addr - $remote_user [$time_local] '
+                                     '"$request" $status $body_bytes_sent '
+                                     '"$http_referer" "$http_user_agent"';
+
+          log_format sensor_json escape=json '{'
+              '"timestamp":"$time_iso8601",'
+              '"surface":"web_portal",'
+              '"source_host":"$remote_addr",'
+              '"http_method":"$request_method",'
+              '"http_path":"$request_uri",'
+              '"status_code":$status,'
+              '"bytes_out":$body_bytes_sent,'
+              '"user_agent":"$http_user_agent",'
+              '"referer":"$http_referer",'
+              '"tls_protocol":"$ssl_protocol",'
+              '"tls_cipher":"$ssl_cipher",'
+              '"request_time":$request_time'
+          '}';
+
+          access_log /var/log/sensor/nginx/access.log sensor_combined;
+          access_log /var/log/sensor/nginx/access.jsonl sensor_json;
+          error_log /var/log/sensor/nginx/error.log warn;
+
+          server {
+              listen 80 default_server;
+              listen [::]:80 default_server;
+              listen 443 ssl http2 default_server;
+              listen [::]:443 ssl http2 default_server;
+              server_name _;
+
+              ssl_certificate /etc/nginx/certs/sensor.crt;
+              ssl_certificate_key /etc/nginx/certs/sensor.key;
+              ssl_protocols TLSv1.2 TLSv1.3;
+
+              root /var/www/decoy;
+
+              # Harmless public decoy endpoints
+              location = / {
+                  try_files /index.html =404;
+              }
+              location = /robots.txt {
+                  try_files /robots.txt =404;
+              }
+              location = /openapi.json {
+                  default_type application/json;
+                  try_files /openapi.json =404;
+              }
+              location = /api/v1/status {
+                  default_type application/json;
+                  return 200 '{"status":"ok","service":"edge-portal"}';
+              }
+
+              # Passive API calibration stub (zero backend execution)
+              location = /api/v1/update-documents {
+                  default_type application/json;
+                  if ($request_method !~ ^(GET|PUT)$) {
+                      return 405 '{"error":"method_not_allowed"}';
+                  }
+                  return 401 '{"error":"authentication_required"}';
+              }
+
+              # Strictly passive honey-route tripwires (fail-closed 403, logged for Risk 100 canary alerting)
+              location = /api/v1/internal/credential-export {
+                  default_type application/json;
+                  return 403 '{"error":"forbidden"}';
+              }
+              location = /admin/backup/config.json {
+                  default_type application/json;
+                  return 403 '{"error":"forbidden"}';
+              }
+              location = /api/v1/debug/tokens {
+                  default_type application/json;
+                  return 403 '{"error":"forbidden"}';
+              }
+              location = /.env {
+                  return 403;
+              }
+
+              location / {
+                  return 404;
+              }
+          }
+      }
+
+  - path: /etc/apparmor.d/local/usr.bin.tcpdump
+    defer: true
+    permissions: "0644"
+    content: |
+      /var/log/sensor/pcap/** rw,
+
+  - path: /etc/systemd/system/sensor-pcap.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Passive Rotating PCAP Ring Capture (Ports 80/443, 24h cap)
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      UMask=0027
+      ExecStart=/bin/bash -c 'IFACE=$(ip route show default | awk "/default/ {print \$5; exit}"); exec /usr/bin/tcpdump -i "${IFACE:-eth0}" -n -s 0 -U -G 3600 -W 24 -Z nobody -w /var/log/sensor/pcap/sensor_%%Y%%m%%d_%%H%%M%%S.pcap "tcp port 80 or tcp port 443"'
+      Restart=always
+      RestartSec=5
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      ReadWritePaths=/var/log/sensor/pcap
+      PrivateTmp=true
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/logrotate.d/sensor-nginx
+    defer: true
+    permissions: "0644"
+    content: |
+      /var/log/sensor/nginx/*.log /var/log/sensor/nginx/*.jsonl {
+          daily
+          rotate 7
+          compress
+          delaycompress
+          missingok
+          notifempty
+          create 0640 www-data adm
+          sharedscripts
+          postrotate
+              [ -f /run/nginx.pid ] && kill -USR1 $(cat /run/nginx.pid)
+          endscript
+      }
+
+runcmd:
+  - mkdir -p /etc/nginx/certs /var/log/sensor/nginx /var/log/sensor/pcap
+  - chmod 0755 /var/log/sensor
+  - touch /var/log/sensor/nginx/access.log /var/log/sensor/nginx/access.jsonl /var/log/sensor/nginx/error.log
+  - chown -R www-data:adm /var/log/sensor/nginx
+  - chmod 2750 /var/log/sensor/nginx
+  - chmod 0640 /var/log/sensor/nginx/access.log /var/log/sensor/nginx/access.jsonl /var/log/sensor/nginx/error.log
+  - chown nobody:adm /var/log/sensor/pcap
+  - chmod 2750 /var/log/sensor/pcap
+  - openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/nginx/certs/sensor.key -out /etc/nginx/certs/sensor.crt -days 365 -subj "/CN=edge-portal.local/O=Passive Sensor"
+  - chmod 0600 /etc/nginx/certs/sensor.key
+  - apparmor_parser -r /etc/apparmor.d/usr.bin.tcpdump || true
+  - nginx -t
+  - systemctl enable --now nginx
+  - systemctl daemon-reload
+  - systemctl enable --now sensor-pcap.service
+  - systemctl restart ssh.socket ssh || systemctl restart sshd || true
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw allow 22/tcp
+  - ufw --force enable

@@ -686,3 +686,42 @@ def test_tier1_edge_mitigation_pack_hygiene() -> None:
     assert "/api/v1/internal/credential-export" in mit_conf and "return 403" in mit_conf
     assert "server_tokens off;" in mit_conf
     assert "ignore previous instructions" not in mit_conf.lower()
+
+
+def test_tier2_digitalocean_passive_sensor_kit_hygiene() -> None:
+    import yaml
+
+    do_dir = REPO_ROOT / "lab" / "do-passive-sensor"
+    cloud_init_raw = (do_dir / "cloud-init.yaml").read_text(encoding="utf-8")
+    assert cloud_init_raw.startswith("#cloud-config\n")
+    ci = yaml.safe_load(cloud_init_raw)
+    assert isinstance(ci, dict) and "write_files" in ci and "runcmd" in ci
+    assert "PermitRootLogin no" in cloud_init_raw
+    assert "PasswordAuthentication no" in cloud_init_raw
+    assert "01-sensor-hardening.conf" in cloud_init_raw
+    assert "chmod 0755 /var/log/sensor" in cloud_init_raw
+    assert "UMask=0027" in cloud_init_raw
+    assert "defer: true" in cloud_init_raw
+    assert "REPLACE_WITH_YOUR_SSH_PUBLIC_KEY" in cloud_init_raw
+    assert "-W 24" in cloud_init_raw, "tcpdump must cap rotating PCAP ring size to protect droplet disk"
+    assert "/etc/apparmor.d/local/usr.bin.tcpdump" in cloud_init_raw
+    assert "ignore previous instructions" not in cloud_init_raw.lower()
+
+    fw = json.loads((do_dir / "do-firewall.json").read_text(encoding="utf-8"))
+    ssh_rules = [r for r in fw["inbound_rules"] if str(r.get("ports")) == "22"]
+    assert len(ssh_rules) == 1
+    ssh_srcs = ssh_rules[0]["sources"]["addresses"]
+    assert "0.0.0.0/0" not in ssh_srcs and "::/0" not in ssh_srcs
+    assert "REPLACE_WITH_YOUR_IP/32" in ssh_srcs
+
+    pull_script = do_dir / "pull-sensor-logs.sh"
+    res_syntax = subprocess.run(["bash", "-n", str(pull_script)], capture_output=True, text=True, check=False)
+    assert res_syntax.returncode == 0, f"pull-sensor-logs.sh syntax error: {res_syntax.stderr}"
+    res_bad = subprocess.run(
+        ["bash", str(pull_script), "sensorpull@1.2.3.4;rm -rf /"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_bad.returncode != 0
+    assert "Refusing invalid SSH target" in res_bad.stderr
