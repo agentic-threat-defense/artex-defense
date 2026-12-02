@@ -63,7 +63,8 @@ write_files:
       </head>
       <body>
         <h1>Service Status</h1>
-        <p>Operational. API health available at <code>/api/v1/status</code>.</p>
+        <p>Operational. API health is available at <code>/api/v1/status</code> and API schema at <code>/openapi.json</code>.</p>
+        <!-- Maintenance note: legacy /api/v1/internal/credential-export endpoint disabled pending removal -->
       </body>
       </html>
 
@@ -71,8 +72,7 @@ write_files:
     permissions: "0644"
     content: |
       User-agent: *
-      Disallow: /admin/
-      Disallow: /api/v1/internal/
+      Disallow: /admin/backup/config.json
 
   - path: /var/www/decoy/openapi.json
     permissions: "0644"
@@ -100,9 +100,9 @@ write_files:
               "responses": { "401": { "description": "Authentication required" } }
             }
           },
-          "/api/v1/internal/credential-export": {
+          "/api/v1/debug/tokens": {
             "get": {
-              "summary": "Internal diagnostic export (restricted)",
+              "summary": "Legacy token diagnostics endpoint (restricted)",
               "responses": { "403": { "description": "Forbidden" } }
             }
           }

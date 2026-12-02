@@ -12,9 +12,20 @@ Turnkey, strictly passive internet-facing observation sensor designed to collect
 
 | File | Purpose |
 | :--- | :--- |
-| `cloud-init.yaml` | Ubuntu 24.04 LTS bootstrap: hardened SSH (`sensorpull` key-only, no root/password), static Nginx decoy + JSON/combined logs, 4 passive `403` honey-routes, `ufw`, AppArmor local rule + 24-hour rotating `tcpdump` PCAP ring (`sensor-pcap.service`). |
+| `cloud-init.yaml` | Ubuntu 24.04 LTS bootstrap: hardened SSH (`sensorpull` key-only, no root/password), static Nginx decoy + JSON/combined logs, 3-tier disjoint passive attribution funnel (`4` fail-closed `403` honey-routes), `ufw`, AppArmor local rule + 24-hour rotating `tcpdump` PCAP ring (`sensor-pcap.service`). |
 | `do-firewall.json` | DigitalOcean Cloud Firewall spec: inbound TCP `80`/`443` public + TCP `22` locked strictly to `REPLACE_WITH_YOUR_IP/32`; minimal bootstrap outbound rules (`80`/`443`/`53`/`123`). |
-| `pull-sensor-logs.sh` | One-way read-only `rsync` pull into gitignored `quarantine/do_sensor/<UTC>/`, offline TLS JA4 PCAP extraction, and Stage-1 `artex-hunt scan --sanitize --canary-path ...`. |
+| `pull-sensor-logs.sh` | One-way read-only `rsync` pull into gitignored `quarantine/do_sensor/<UTC>/`, offline TLS JA4 PCAP extraction, Stage-1 `artex-hunt scan --sanitize --canary-path ...`, and automated 3-tier passive funnel attribution summary (`funnel_summary.json`). |
+
+## 3-Tier Passive Attribution Funnel (Separating Sweeps From Targeted Recon)
+
+Each fail-closed `403` honey-route is placed in **exactly one** static discovery surface so any hit immediately classifies actor sophistication (customize these paths in production):
+
+| Funnel Tier | Where Advertised (Disjoint) | Fail-Closed `403` Honey-Route | What a Hit Tells You |
+| :--- | :--- | :--- | :--- |
+| **Tier 1 — Blind Commodity Sweeper** | Nowhere (global wordlist guess) | `/.env` | Masscan/ZMap/Go wordlist bot that never parses server responses |
+| **Tier 2A — `robots.txt` Recon Crawler** | `/robots.txt` ONLY (`Disallow: ...`) | `/admin/backup/config.json` | Crawler that parses `robots.txt` and intentionally probes disallowed paths |
+| **Tier 2B — OpenAPI Spec Harvester** | `/openapi.json` ONLY | `/api/v1/debug/tokens` | Spec-driven API scanner or AOF harvesting OpenAPI endpoints (watch for paired `/api/v1/update-documents` calibration) |
+| **Tier 3 — HTML Content / Comment Reader** | `index.html` HTML comment ONLY | `/api/v1/internal/credential-export` | Autonomous LLM agent or interactive human reading raw HTML comments (absent from `robots.txt` and `openapi.json`) |
 
 ## Quick Deploy (~5 Minutes, ~$6/mo Basic Droplet)
 

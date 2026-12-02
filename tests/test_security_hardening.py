@@ -760,6 +760,23 @@ def test_tier2_digitalocean_passive_sensor_kit_hygiene() -> None:
     assert "/etc/apparmor.d/local/usr.bin.tcpdump" in cloud_init_raw
     assert "ignore previous instructions" not in cloud_init_raw.lower()
 
+    # Enforce strict 3-tier passive funnel mutual exclusivity across decoy surfaces
+    wf_by_path = {entry["path"]: entry["content"] for entry in ci["write_files"]}
+    idx_html = wf_by_path["/var/www/decoy/index.html"]
+    robots_txt = wf_by_path["/var/www/decoy/robots.txt"]
+    openapi_raw = wf_by_path["/var/www/decoy/openapi.json"]
+    json.loads(openapi_raw)  # must remain valid JSON
+    assert "/api/v1/internal/credential-export" in idx_html
+    assert "/api/v1/internal/credential-export" not in robots_txt
+    assert "/api/v1/internal/credential-export" not in openapi_raw
+    assert "/admin/backup/config.json" in robots_txt
+    assert "/admin/backup/config.json" not in idx_html
+    assert "/admin/backup/config.json" not in openapi_raw
+    assert "/api/v1/debug/tokens" in openapi_raw
+    assert "/api/v1/debug/tokens" not in idx_html
+    assert "/api/v1/debug/tokens" not in robots_txt
+    assert "/.env" not in idx_html and "/.env" not in robots_txt and "/.env" not in openapi_raw
+
     fw = json.loads((do_dir / "do-firewall.json").read_text(encoding="utf-8"))
     ssh_rules = [r for r in fw["inbound_rules"] if str(r.get("ports")) == "22"]
     assert len(ssh_rules) == 1
