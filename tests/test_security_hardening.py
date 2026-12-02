@@ -694,6 +694,7 @@ def test_tier2_digitalocean_passive_sensor_kit_hygiene() -> None:
     do_dir = REPO_ROOT / "lab" / "do-passive-sensor"
     cloud_init_raw = (do_dir / "cloud-init.yaml").read_text(encoding="utf-8")
     assert cloud_init_raw.startswith("#cloud-config\n")
+    assert cloud_init_raw.isascii(), "cloud-init.yaml must be pure ASCII (cloud web UIs mangle UTF-8 into PyYAML #x0080 errors)"
     ci = yaml.safe_load(cloud_init_raw)
     assert isinstance(ci, dict) and "write_files" in ci and "runcmd" in ci
     assert "PermitRootLogin no" in cloud_init_raw

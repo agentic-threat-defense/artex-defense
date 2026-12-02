@@ -1,6 +1,6 @@
 #cloud-config
 # ==============================================================================
-# ARTEX Defense — Tier 2 Disposable DigitalOcean Passive Honey-Sensor (Ubuntu 24.04)
+# ARTEX Defense -- Tier 2 Disposable DigitalOcean Passive Honey-Sensor (Ubuntu 24.04)
 # ==============================================================================
 # STRICTLY PASSIVE DEFENSIVE POSTURE:
 #   - 100% static Nginx decoy (ZERO dynamic backend code -> minimal attack surface)
