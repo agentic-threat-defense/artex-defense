@@ -14,7 +14,7 @@
 // T1-A. MDE: Confirmed ARTEX / BLOODALCHEMY C2 Relay Domains (ALL Hosts — Any Hit = Escalate)
 DeviceNetworkEvents
 | where Timestamp > ago(7d)
-| where RemoteUrl matches regex @"(?i)(?:^|\.|//)(?:xcai\.(?:com|pro)|lanmao666\.(?:com|xyz)|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top)(?:[:/]|$)"
+| where RemoteUrl matches regex @"(?i)(?:^|\.|//)(?:xcai\.(?:com|pro)|lanmao666\.(?:com|xyz)|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)(?:[:/]|$)"
 | summarize Connections = count(), Destinations = make_set(RemoteUrl, 10), RemoteIPs = make_set(RemoteIP, 10), Ports = make_set(RemotePort, 5)
     by DeviceName, InitiatingProcessAccountName, InitiatingProcessFileName, bin(Timestamp, 5m)
 

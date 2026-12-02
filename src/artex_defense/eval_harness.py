@@ -46,6 +46,7 @@ STATIC_IOC_TOKENS: tuple[str, ...] = (
     "/v1/messages",
     "/v1/chat/completions",
     "sqlserver-sqlite.com",
+    "internet-money.xyz",
     "vshell",
     "rubeus",
     "mimikatz",

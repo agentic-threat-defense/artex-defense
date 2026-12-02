@@ -45,6 +45,7 @@ detection:
       - 'artex.noog2infra.site'
       - 'artex.ok7777.eu.cc'
       - 'artex.tokena2b.top'
+      - 'internet-money.xyz'
   filter_authorized_hosts:
     # Scope commercial LLM API alerts to Servers / DMZ / DCs; suppress approved AI gateways and standard workstations
     ComputerName|startswith:

@@ -34,7 +34,7 @@
 // T1-A. Confirmed ARTEX / BLOODALCHEMY C2 & Relay Domains (ALL Hosts — Any Hit = Escalate)
 //       (Includes ContextProcessId for immediate pivot into ProcessRollup2 TargetProcessId)
 in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
-| DomainName=/(?:^|\.)(xcai\.(com|pro)|lanmao666\.(com|xyz)|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top)\.?$/i
+| DomainName=/(?:^|\.)(xcai\.(com|pro)|lanmao666\.(com|xyz)|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)\.?$/i
 | default(field=[ContextBaseFileName, ContextProcessId], value="-")
 | groupBy([ComputerName, ContextBaseFileName, DomainName], function=[count(as=hits), collect([ContextProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=desc)

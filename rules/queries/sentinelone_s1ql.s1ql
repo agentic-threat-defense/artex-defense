@@ -15,7 +15,7 @@
 
 // T1-A. Confirmed ARTEX / BLOODALCHEMY C2 Relay Domains (DNS Resolved — Any Hit = Escalate)
 event.type == "DNS Resolved" AND
-event.dns.request matches "(?i)(?:^|\\.)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top)$"
+event.dns.request matches "(?i)(?:^|\\.)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)$"
 
 // T1-B. Explicit ARTEX / ScopeWeaver / BLOODALCHEMY Staging Paths, Module Loads, Control-Plane/Bitrise URIs, & Framework Artifacts
 //       (Includes module.path for BLOODALCHEMY DLL sideloading & boundary-scoped Responder/Coercer regex; generic ports & webhook.site are in T2-A)

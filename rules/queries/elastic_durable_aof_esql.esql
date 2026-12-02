@@ -11,6 +11,11 @@
 //   - ES|QL RLIKE uses Lucene Automaton RegExp (full-string DFA — never use (?i),
 //     (?:...), lookarounds, PCRE ^/$ anchors, or unescaped &, <, > operators;
 //     always normalize with TO_LOWER() and prefer LIKE for shell metacharacters).
+//   - Schema adaptation notice: Queries below use standard ECS field names
+//     (`url.path`, `http.request.method`, `http.response.status_code`,
+//     `source.bytes`, `destination.bytes`, `network.transport`). Environments
+//     ingesting custom/Zeek/Suricata/YAF NetFlow schemas will need to adapt
+//     field names accordingly (e.g., `http.uri`, `http.status`, `byte`/`r_byte`).
 //   - In Elastic Discover, keep your Data View's auto-generated `FROM ...` line
 //     and paste starting at `| WHERE ...` below.
 // ============================================================================
@@ -95,7 +100,12 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 //     Requires TCP + bidirectional response bytes to filter out one-way UDP
 //     and unanswered SYN scans; excludes RFC1918, RFC 6598 CGNAT 100.64.0.0/10,
 //     and non-routable IPv6 ranges.
-//     Note: Zscaler Client Connector uses TCP 8890; baseline 8890 if ZCC runs.)
+//     TUNING & ZSCALER SCRUBBING NOTICE: Port-based NetFlow hunting requires
+//     org-specific baselining and IP/ASN scrubbing before automated alerting.
+//     Expect heavy Zscaler overlap in ZCC/ZIA environments (TCP 8890 tunnels,
+//     Zscaler ZEN cloud egress ranges, and ZPA 100.64.0.0/10 CGNAT), as well as
+//     legitimate services like RStudio/Wrangler (8787) or custom HTTPS/API
+//     listeners on 8890. Filter Zscaler/proxy CIDRs and keep as a Tier-2 hunt.)
 // ============================================================================
 FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
 | WHERE @timestamp >= NOW() - 24 hours

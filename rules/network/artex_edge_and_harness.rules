@@ -27,7 +27,7 @@ alert http any any -> any any (msg:"ARTEX-DEFENSE Exposed ARTEX Infrastructure W
 alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"ARTEX-DEFENSE VAPOR PANDA BLOODALCHEMY C2 URI (/Inform/logger/)"; flow:to_server,established; http.uri; content:"/Inform/logger/"; classtype:trojan-activity; sid:9100006; rev:1;)
 
 # 6. Outbound TLS to Confirmed ARTEX / BLOODALCHEMY LLM Relay & C2 Domains (port-agnostic)
-alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"ARTEX-DEFENSE Outbound TLS to ARTEX/BLOODALCHEMY Relay or C2 Domain"; flow:to_server,established; tls.sni; dotprefix; pcre:"/\.(?:xcai\.(?:com|pro)|artex\.lol|lanmao666\.(?:com|xyz)|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top)$/i"; classtype:trojan-activity; sid:9100007; rev:5;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"ARTEX-DEFENSE Outbound TLS to ARTEX/BLOODALCHEMY/CyberStrikeAI Relay or C2 Domain"; flow:to_server,established; tls.sni; dotprefix; pcre:"/\.(?:xcai\.(?:com|pro)|artex\.lol|lanmao666\.(?:com|xyz)|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)$/i"; classtype:trojan-activity; sid:9100007; rev:6;)
 
 # 7. Self-Signed ARTEX X.509 Certificate Issuer (exact RDN O=ARTEX; avoids O=ARTEX Logistics / O=SMARTEX FPs)
 alert tls any any -> any any (msg:"ARTEX-DEFENSE Self-Signed ARTEX X.509 Certificate Issuer"; flow:from_server,established; tls.cert_issuer; content:"O=ARTEX"; pcre:"/(?:^|,\s*)O=ARTEX(?:,|$)/"; classtype:policy-violation; sid:9100013; rev:2;)

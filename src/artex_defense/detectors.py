@@ -126,6 +126,7 @@ MALICIOUS_LLM_RELAY_DOMAINS: tuple[str, ...] = (
     "nginxmysql.com",
     "zhzy999.net",
     "vietnam852.com",
+    "internet-money.xyz",
 )
 
 # Standard corporate workstation prefixes suppressed from standalone commercial LLM API alerts

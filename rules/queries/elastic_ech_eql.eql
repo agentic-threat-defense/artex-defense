@@ -25,7 +25,7 @@ any where
   url.full : ("*/Inform/logger/*", "*?artex=*", "*&artex=*") or
   url.original regex~ ".*/_i[0-9]{2,6}_probe.*" or
   url.original regex~ "(.*[-_/])?i[0-9]{2,6}-probe([/?&#].*)?" or
-  url.domain : ("xcai.com", "*.xcai.com", "xcai.pro", "*.xcai.pro", "artex.lol", "*.artex.lol", "lanmao666.com", "*.lanmao666.com", "lanmao666.xyz", "*.lanmao666.xyz", "nginxmysql.com", "*.nginxmysql.com", "vietnam852.com", "*.vietnam852.com", "zhzy999.net", "*.zhzy999.net", "sqlserver-sqlite.com", "*.sqlserver-sqlite.com", "artex.noog2infra.site", "artex.ok7777.eu.cc", "artex.tokena2b.top") or
+  url.domain : ("xcai.com", "*.xcai.com", "xcai.pro", "*.xcai.pro", "artex.lol", "*.artex.lol", "lanmao666.com", "*.lanmao666.com", "lanmao666.xyz", "*.lanmao666.xyz", "nginxmysql.com", "*.nginxmysql.com", "vietnam852.com", "*.vietnam852.com", "zhzy999.net", "*.zhzy999.net", "sqlserver-sqlite.com", "*.sqlserver-sqlite.com", "artex.noog2infra.site", "artex.ok7777.eu.cc", "artex.tokena2b.top", "internet-money.xyz", "*.internet-money.xyz") or
   user_agent.original : ("*norma/*", "*norma-agent*", "*artex-enrich/*", "*Rex_Enrich*", "*artex-readonly/*", "*ARTEX-worker/*", "*artex-selfupdate*", "*ArtexProbe*", "*artex-probe*", "*LLMLeak-RedTeam/*", "*authorized-security-research/*", "*authorized-exposure-audit*", "*security-testing; authorized*", "*hermes-agent/*", "*strix/*")
 
 // T1-B. [EQL] Compressed Endpoint Recon + EDR Sensor Discovery Sequence (<= 30s — Windows + Linux Parity)

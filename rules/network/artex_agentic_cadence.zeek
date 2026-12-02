@@ -36,7 +36,7 @@ export {
 
     # High-confidence ARTEX / BLOODALCHEMY relay & C2 domains — NEVER suppressed by approved_llm_sources
     const malicious_llm_relay_suffixes: pattern =
-        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top)$/i &redef;
+        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)$/i &redef;
 
     # Commercial LLM APIs (scoped via approved_llm_sources so Server/DMZ tiers alert while workstations are quiet)
     const commercial_llm_api_suffixes: pattern =
