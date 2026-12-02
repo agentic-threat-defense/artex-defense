@@ -16,6 +16,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RANGE_DIR="${ROOT_DIR}/lab/docker-range"
 OUT_DIR="${RANGE_DIR}/out"
 PLAYWRIGHT_IMAGE="${ARTEX_PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright/python:v1.50.0-noble}"
+CHROMIUM_LOCAL_IMAGE="artex-range-chromium:local"
 PYTHON_BIN="${ROOT_DIR}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   PYTHON_BIN="python3"
@@ -28,7 +29,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "[1/5] Starting isolated non-routed target + capture containers (172.30.0.0/24, internal: true)..."
+echo "[1/5] Building local Playwright Python runner + starting isolated target/capture (172.30.0.0/24, internal: true)..."
+docker build -q -f "${RANGE_DIR}/Dockerfile.chromium" \
+  --build-arg "BASE_IMAGE=${PLAYWRIGHT_IMAGE}" \
+  -t "${CHROMIUM_LOCAL_IMAGE}" "${RANGE_DIR}" >/dev/null
 docker compose -f "${RANGE_DIR}/docker-compose.yml" up -d --build target capture
 
 RANGE_NET="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' artex-range-target)"
@@ -55,7 +59,7 @@ docker run --rm \
   --tmpfs /tmp:rw,size=256m \
   --tmpfs /dev/shm:rw,size=512m \
   -v "${RANGE_DIR}/replayer:/replayer:ro" \
-  "${PLAYWRIGHT_IMAGE}" \
+  "${CHROMIUM_LOCAL_IMAGE}" \
   python3 /replayer/chromium_probe.py --target https://172.30.0.20 --mode baseline
 
 sleep 1
@@ -76,7 +80,7 @@ docker run --rm \
   --tmpfs /tmp:rw,size=256m \
   --tmpfs /dev/shm:rw,size=512m \
   -v "${RANGE_DIR}/replayer:/replayer:ro" \
-  "${PLAYWRIGHT_IMAGE}" \
+  "${CHROMIUM_LOCAL_IMAGE}" \
   python3 /replayer/chromium_probe.py --target https://172.30.0.20 --mode stealth-probe
 
 sleep 1
