@@ -48,6 +48,8 @@ Run every validated query across the **last 7 days** and record:
   - **LLM API egress (`api.openai.com`, `api.anthropic.com`, `api.deepseek.com`):** Alert ONLY on **Servers / DMZ / Domain Controllers / non-interactive service accounts (`SYSTEM`, `www-data`, `svc-*`)**. Treat laptops/workstations as enrichment only.
   - **Web-to-shell (`java` / `node`):** Always keep the recon/download argument filter on `java`/`node` parents; keep `w3wp.exe`/`nginx`/`httpd`/`php-fpm`/`restjavad` strict.
   - **JA4/JA4H stack whiplash:** Always require **spoofed identical User-Agent** OR **`4xx` error bursts** OR **auth/VPN portal URI** so shared corporate NAT gateways don't FP.
+  - **Zscaler ZPA / TCP `8890` overlap (EDR & Elastic ES|QL):** In Zscaler environments, client connectors and ZEN/ZPA brokers legitimately use TCP `8890` and RFC 6598 CGNAT (`100.64.0.0/10`) synthetic IPs. Always exclude `100.64.0.0/10` and `ZSA`/`Zscaler` binaries (as pre-tuned in [`crowdstrike_logscale_cql.cql`](../rules/queries/crowdstrike_logscale_cql.cql) and noted in [`elastic_durable_aof_esql.esql`](../rules/queries/elastic_durable_aof_esql.esql)) before alerting on AOF default console ports.
+  - **Low-and-slow pacing trade-off (`--bucket-seconds`):** Default `--bucket-seconds 120` catches throttled browser-driven probes up to `115s` between requests (`13.4m` total span) with `0 FP`, while `--bucket-seconds 300` extends coverage to `295s` (`34.4m` span). For multi-hour drips, combine wider SIEM rolling windows with unlinked passive honey-routes (see [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md)).
 
 ---
 
@@ -66,8 +68,8 @@ Run every validated query across the **last 7 days** and record:
 > **WARNING — Zero Bare-Metal Exposure:** Never browse, curl, download, or probe any listed IP, domain, exposed console, or open Python directory directly from a bare-metal host or corporate workstation. Query them passively through third-party intelligence platforms (e.g., **Censys**, **Shodan**, **Hunt.io**, **GTI**, **GreyNoise**, **Team Cymru**, **FOFA**, **Validin**, **Silent Push**, **URLScan.io**, or equivalent services).
 
 Treat IPs and open directories as **ephemeral/perishable** (do not hardcode permanent firewall blocks without verifying current ownership):
-- **Domains:** `xcai[.]com`, `xcai[.]pro`, `lanmao666[.]com`, `lanmao666[.]xyz`, `sqlserver-sqlite[.]com`
-- **Reported Campaign IPs (Prophet Security / Brandefense / ThreatDefence — verify freshness in GTI/GreyNoise/Team Cymru):** `38.244.50[.]120`, `144.172.64[.]60`, `144.172.64[.]99`, `144.172.64[.]128`, `89.46.234[.]50`
+- **Domains:** `xcai[.]com`, `xcai[.]pro`, `lanmao666[.]com`, `lanmao666[.]xyz`, `sqlserver-sqlite[.]com`, `internet-money[.]xyz` *(Microsoft CyberStrikeAI / `"Hounded"`)*
+- **Reported Campaign IPs (Prophet Security / Brandefense / ThreatDefence / Microsoft — verify freshness in GTI/GreyNoise/Team Cymru):** `38.244.50[.]120`, `144.172.64[.]60`, `144.172.64[.]99`, `144.172.64[.]128`, `89.46.234[.]50`, `2.26.80[.]51`
 - **Follow-on Post-Exploitation C2/RATs Observed Alongside ARTEX:** `BLOODALCHEMY`, `WISP`, `vshell`, `AdaptixC2`
 - **Containment Priority:** Rate-limit by **account, session, and API key** (not source IP alone, since operators rotate residential proxy pools), and immediately revoke compromised sessions, OAuth tokens, service principal secrets, and cloud access keys.
 

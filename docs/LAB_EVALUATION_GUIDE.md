@@ -30,7 +30,10 @@ Useful companion CLI commands during a lab run:
 uv run artex-hunt correlate <merged_multi_surface.jsonl> --sanitize
 
 # Suppress an authorized baseline/control scanner IP or CIDR while keeping behavioral detectors active
-uv run artex-hunt scan <exported_logs> --scanner-ip 10.50.0.10 --sanitize --out findings.json
+uv run artex-hunt scan <exported_logs> --scanner-ip 10.50.0.10 --canary-path /api/v1/internal/credential-export --bucket-seconds 300 --sanitize --out findings.json
+
+# Optional Stage-2 local LLM triage (skip low-confidence info windows; supports gemma4:26b MoE for fast triage or gemma4:31b Dense)
+ARTEX_OLLAMA_TIMEOUT=180 uv run artex-hunt triage <exported_logs> --min-score 50 --canary-path /api/v1/internal/credential-export --model gemma4:26b --out triage.json
 
 # Operator-side forensic check on an ARTEX tasks/ artifact directory (optional, post-run)
 uv run artex-hunt analyze-tasks <artex_tasks_dir>
@@ -38,6 +41,13 @@ uv run artex-hunt analyze-tasks <artex_tasks_dir>
 # Read-only host triage against a target or transit Linux host (or mounted offline image via --root)
 uv run artex-hunt host-triage --sanitize --out host_triage.json
 ```
+
+### Turnkey Validation Ranges & Passive Sensor Kits
+- **Isolated Docker Range (Suricata 7, Zeek LTS, YARA, Tenable `.audit`, Nginx):** `bash lab/docker-range/run-range.sh` (see [lab/docker-range/README.md](../lab/docker-range/README.md))
+- **Real Headless-Chromium Playwright Wire Capture:** `bash lab/docker-range/run-chromium-test.sh` — proves identical Chromium TLS 1.3 JA4 (`0 FP` on baseline; Risk `100` on stealth Chromium both with and without passive canaries)
+- **Live Nginx Edge Mitigation Proof:** `bash lab/docker-range/run-mitigation-proof.sh` — proves hardened edge rules drop stealth Chromium `200 OK` responses from `4 → 0` while preserving `4/4` benign browser UX (`0 FP`) and Risk `100` passive canary visibility
+- **Disposable Passive Internet Honey-Sensor Kit:** [lab/do-passive-sensor/README.md](../lab/do-passive-sensor/README.md) — zero-outbound static Nginx decoy + 4 passive `403` honey-routes + 24h rotating `tcpdump` PCAP ring + one-way read-only `pull-sensor-logs.sh`
+- **Field Results & Pacing Boundaries:** See [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md) for scrubbed wild-internet catches, real-Chromium low-and-slow pacing thresholds (`--bucket-seconds 120..1800`), and `false_positive_considerations`.
 
 ---
 
@@ -48,6 +58,7 @@ If your lab already routes telemetry to a SIEM, XDR, or NSM sensor, you can depl
 | Layer | Repository Path | Notes |
 | :--- | :--- | :--- |
 | **SIEM / XDR Query Packs** | [`rules/queries/compiled_sigma/`](../rules/queries/compiled_sigma/) | Precompiled from 21 Sigma YAML rules for **Elastic ES\|QL & Lucene (ECS)**, **Microsoft KQL / Defender XDR / Sentinel ASIM** (7 Windows endpoint rules), **CrowdStrike LogScale (CQL)**, **Splunk SPL**, and **SentinelOne S1QL** (7 Windows endpoint rules). |
+| **Top-5 Durable AOF Behavioral Packs** | [`rules/queries/`](../rules/queries/) | Portable Zero-IOC behavioral triad for **Splunk SPL** (`splunk_durable_aof_detections.spl`), **Databricks SQL** (`databricks_durable_aof_detections.sql`), and **Elastic ES\|QL (ECS)** (`elastic_durable_aof_esql.esql`), plus fleet-tuned CrowdStrike LogScale (`crowdstrike_logscale_cql.cql`). |
 | **Raw Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | Vendor-native field schemas (`eventName`, `requestParameters.*`, `eventType`, `status.errorCode`, `ComputerName`, `cs-host`, `event.code`). Recompile anytime via `artex-hunt sigma-compile`. |
 | **Suricata / Snort Rules** | [`rules/network/artex_edge_and_harness.rules`](../rules/network/artex_edge_and_harness.rules) | 27 SIDs (`9100001`–`9100027`): Norma/agentic UAs, Unit 42/GreyNoise/DIVD-2026-00014 canary probes, 5-language CN/KR/EN/PT-BR/RU console titles & `/api/health`, adjacent AOFs, default ports (`8787`/`8788`/`8790`/`8890`/`18899`), LLM relay TLS SNI, and webhook OAST domains. |
 | **Zeek Behavioral Script** | [`rules/network/artex_agentic_cadence.zeek`](../rules/network/artex_agentic_cadence.zeek) | 7 notice types tracking automated HTTP 4xx bursts across distinct non-asset URIs, agentic UAs, confirmed C2 relay SNI/DNS, commercial LLM egress, OAST/webhook domains, control-plane/canary URIs, and external console port connections on live wire traffic or offline PCAPs (`zeek -r capture.pcap rules/network/artex_agentic_cadence.zeek`). |

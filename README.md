@@ -20,7 +20,7 @@ Static strings from early advisories (`ArtexProbe`, realm headers, canary paths)
 
 - **See What It Catches (and Its Limits):** [AOF Detection Capabilities & Honest Field Results](docs/aof_detection_capabilities_demo.md) & [scrubbed JSON triage samples](docs/examples/aof_triage_sample_scrubbed.json) — live anonymized passive-sensor catches (TLS JA4 vs. UA spoofing, live MCP probing), real-Chromium low-and-slow pacing boundaries, and verbatim `false_positive_considerations` from optional local triage.
 - **CISOs, SOC Leads & Defenders:** Executive & technical [Agentic Offensive Frameworks (AOFs) Defensive Guidance](docs/aof_defensive_guidance.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets.
-- **Detection Engineers:** 21 validated Sigma rules in [rules/sigma/](rules/sigma/), pre-compiled SIEM/XDR packs in [rules/queries/compiled_sigma/](rules/queries/compiled_sigma/) (Elastic ES|QL & Lucene, Microsoft KQL/MDE/Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, SentinelOne S1QL), Zeek/Suricata in [rules/network/](rules/network/), YARA in [rules/yara/](rules/yara/), and Tenable One / Nessus `.audit` + ASM/Cloud/Identity packs in [rules/tenable/](rules/tenable/).
+- **Detection Engineers:** 21 validated Sigma rules in [rules/sigma/](rules/sigma/), pre-compiled SIEM/XDR packs in [rules/queries/compiled_sigma/](rules/queries/compiled_sigma/) (Elastic ES|QL & Lucene, Microsoft KQL/MDE/Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, SentinelOne S1QL), portable Top-5 Durable AOF packs for **Splunk SPL** ([splunk_durable_aof_detections.spl](rules/queries/splunk_durable_aof_detections.spl)), **Databricks SQL** ([databricks_durable_aof_detections.sql](rules/queries/databricks_durable_aof_detections.sql)), and **Elastic ES|QL (ECS)** ([elastic_durable_aof_esql.esql](rules/queries/elastic_durable_aof_esql.esql)), fleet-tuned CrowdStrike CQL ([crowdstrike_logscale_cql.cql](rules/queries/crowdstrike_logscale_cql.cql)), Zeek/Suricata in [rules/network/](rules/network/), YARA in [rules/yara/](rules/yara/), and Tenable One / Nessus `.audit` + ASM/Cloud/Identity packs in [rules/tenable/](rules/tenable/).
 - **Incident Responders:** Read-only Linux/offline-image operator host triage (`artex-hunt host-triage`) and `--network=none --read-only` Docker log/transcript wrappers ([scripts/sandbox-scan.sh](scripts/sandbox-scan.sh), [scripts/sandbox-analyze-tasks.sh](scripts/sandbox-analyze-tasks.sh)).
 - **Tabletop & Purple Teams:** Follow the [Live-Lab & Purple-Team Evaluation Guide](docs/LAB_EVALUATION_GUIDE.md) to test against an isolated lab range, or run `artex-hunt simulate` / `artex-hunt eval` for 42 self-contained synthetic datasets (22 multi-surface agentic scenarios + 20 benign baselines).
 - **Threat Hunters & Researchers:** Standalone JA4+ agentic hunting guide ([docs/ja4_agentic_hunting_guide.md](docs/ja4_agentic_hunting_guide.md) & [ja4_agentic_patterns.json](rules/intel_hunting/ja4_agentic_patterns.json)), blind out-of-distribution stress-test logs ([docs/blind_stress_test_log.md](docs/blind_stress_test_log.md)), threat model ([docs/artex_threat_model.md](docs/artex_threat_model.md)), and primary-source references ([docs/REFERENCES_AND_ACKNOWLEDGMENTS.md](docs/REFERENCES_AND_ACKNOWLEDGMENTS.md)).
@@ -90,6 +90,10 @@ python3 -m venv .venv
 # Non-routed isolated Docker purple-team range (real Suricata 7, Zeek LTS, YARA, Nginx + automated assertions)
 bash lab/docker-range/run-range.sh
 
+# Real headless-Chromium Playwright wire capture & live Nginx edge mitigation proof (172.30.0.0/24, internal: true)
+bash lab/docker-range/run-chromium-test.sh
+bash lab/docker-range/run-mitigation-proof.sh
+
 # Host-only isolated KVM/QEMU sensor + target lab (zero <forward> network invariant, real Linux auditd)
 ./lab/kvm/lab-ctl.sh check
 ```
@@ -99,6 +103,7 @@ bash lab/docker-range/run-range.sh
 <details>
 <summary><strong>Documentation Index</strong></summary>
 
+- [docs/aof_detection_capabilities_demo.md](docs/aof_detection_capabilities_demo.md) — Scrubbed AOF detection showcase, real-Chromium low-and-slow pacing matrix, and verbatim `false_positive_considerations` ([docs/examples/aof_triage_sample_scrubbed.json](docs/examples/aof_triage_sample_scrubbed.json))
 - [docs/aof_defensive_guidance.md](docs/aof_defensive_guidance.md) — Executive & technical AOF/ARTEX defensive guidance, tiered action plan, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets
 - [docs/LAB_EVALUATION_GUIDE.md](docs/LAB_EVALUATION_GUIDE.md) — Quick clone, drop-in SIEM/NSM packs, and highest-value telemetry for live-lab / purple-team evaluation
 - [docs/FIRST_DRAFT_DELIVERY.md](docs/FIRST_DRAFT_DELIVERY.md) — Full component overview and verification matrix
@@ -111,7 +116,8 @@ bash lab/docker-range/run-range.sh
 - [docs/artex_threat_model.md](docs/artex_threat_model.md) & [docs/edge_to_endpoint_hardening.md](docs/edge_to_endpoint_hardening.md) — Threat model and hardening controls
 - [docs/quarantine_sop.md](docs/quarantine_sop.md) — Tier 1–3 quarantine handling and artifact OpSec
 - [docs/ROADMAP.md](docs/ROADMAP.md) — Known limitations and open engineering work
-- [lab/docker-range/README.md](lab/docker-range/README.md) — Non-routed isolated Docker validation range (real Suricata 7, Zeek LTS, YARA, Nginx)
+- [lab/docker-range/README.md](lab/docker-range/README.md) — Non-routed isolated Docker validation range (real Suricata 7, Zeek LTS, YARA, Nginx, Playwright Chromium & mitigation proof)
+- [lab/do-passive-sensor/README.md](lab/do-passive-sensor/README.md) — Disposable zero-outbound passive internet honey-sensor kit (static Nginx decoy, rotating PCAP ring, one-way pull)
 - [lab/kvm/README.md](lab/kvm/README.md) — Reproducible host-only isolated KVM/QEMU Zeek & Linux Auditd lab setup
 - [rules/intel_hunting/adjacent_china_nexus_edge_and_idp_hunts.md](rules/intel_hunting/adjacent_china_nexus_edge_and_idp_hunts.md) — Companion hunting templates for overlapping China-nexus edge/router/IdP campaigns (Storm-0940, Crystal Typhoon, Salt Typhoon)
 
@@ -121,7 +127,7 @@ bash lab/docker-range/run-range.sh
 
 ## Primary Sources & Attribution
 
-This workbench is a community synthesis, not standalone ground truth. It builds on primary research and open-source rule packs from **ThreatDefence** (`ThreatDefence/agentic-attack-detections`), **Theori / Xint** (`theori-io/aipt-detections`), **Athar** (`Athar-HQ/Athar`, Florian Roth & Gameel Ali, DRL 1.1), **Merlon B.V. / DIVD / NVISO** (`DIVD-2026-00014`, EUPL-1.2), **MalwareMustDie** (`MMD-072-2026`), **ARTEX Global & community kit maintainers** (`jiwoochris/artex-global`, `logsexe`, `ja1sh`, `Kshot3000`), **Andrea Palmieri** (`andpalmier`), **Will Thomas** (`@BushidoToken`), **FBI / IC3** (`FLASH-20261113-001`), **Swiss NCSC / Italy ACN (CSIRT Italia)**, **Wiz Research**, **Unit 42**, **Okta Threat Intelligence**, **Elastic Security Labs**, **Amazon MadPot**, **Hunt.io**, **SOCRadar**, **Baldur Security**, **Arctic Wolf**, **CrowdStrike**, **Microsoft Threat Intelligence**, **GTIG / Mandiant**, **Cisco Talos**, **GreyNoise**, **SigmaHQ / pySigma**, **FoxIO (JA4+)**, and **CERT NetSA (YAF / IPFIX)**.
+This workbench is a community synthesis, not standalone ground truth. It builds on primary research and open-source rule packs from **ThreatDefence** (`ThreatDefence/agentic-attack-detections`), **Theori / Xint** (`theori-io/aipt-detections`), **Athar** (`Athar-HQ/Athar`, Florian Roth & Gameel Ali, DRL 1.1), **Merlon B.V. / DIVD / NVISO** (`DIVD-2026-00014`, EUPL-1.2), **MalwareMustDie** (`MMD-072-2026`), **ARTEX Global & community kit maintainers** (`jiwoochris/artex-global`, `logsexe`, `ja1sh`, `Kshot3000`), **Andrea Palmieri** (`andpalmier`), **Will Thomas** (`@BushidoToken`), **FBI / IC3** (`FLASH-20261113-001`), **Swiss NCSC / Italy ACN (CSIRT Italia)**, **Wiz Research**, **Unit 42**, **Team Cymru**, **Okta Threat Intelligence**, **Elastic Security Labs**, **Amazon MadPot**, **Hunt.io**, **SOCRadar**, **Baldur Security**, **Arctic Wolf**, **CrowdStrike**, **Microsoft Threat Intelligence**, **GTIG / Mandiant**, **Cisco Talos**, **GreyNoise**, **SigmaHQ / pySigma**, **FoxIO (JA4+)**, and **CERT NetSA (YAF / IPFIX)**.
 
 See [docs/REFERENCES_AND_ACKNOWLEDGMENTS.md](docs/REFERENCES_AND_ACKNOWLEDGMENTS.md) for direct links and notes on where detections here extend upstream findings.
 
