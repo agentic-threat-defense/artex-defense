@@ -270,9 +270,11 @@ runcmd:
   - chmod 0600 /etc/nginx/certs/sensor.key
   - apparmor_parser -r /etc/apparmor.d/usr.bin.tcpdump || true
   - nginx -t
-  - systemctl enable --now nginx
+  - systemctl enable nginx
+  - systemctl restart nginx
   - systemctl daemon-reload
-  - systemctl enable --now sensor-pcap.service
+  - systemctl enable sensor-pcap.service
+  - systemctl restart sensor-pcap.service
   - systemctl restart ssh.socket ssh || systemctl restart sshd || true
   - ufw default deny incoming
   - ufw default allow outgoing
