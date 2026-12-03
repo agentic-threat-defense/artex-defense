@@ -1123,3 +1123,151 @@ def test_obfuscated_imds_ssrf_decimal_hex_octal_ipv6(tmp_path: Path) -> None:
     ]
     tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(tn_path) == []
+
+
+def test_distributed_idp_signup_burst_and_anchored_runtime_rce(tmp_path: Path) -> None:
+    """Close Perplexity Cairn Sim 1 & Sim 3B gaps: distributed multi-IP signups + anchored node/java RCE."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    base = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc)
+
+    # 1. TP: 15 disposable registrations across 10 rotated proxy IPs in ~30s -> caught by Pass 5b
+    dist_events = [
+        {
+            "timestamp": (base + timedelta(seconds=i * 2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "idp",
+            "appliance": "okta",
+            "source_host": f"198.51.100.{10 + (i % 10)}",
+            "actor": f"trial_{i:02d}@throwaway.example",
+            "dest_host": "sso.corp.local",
+            "event_type": "user.lifecycle.create",
+            "http_method": "POST",
+            "http_path": "/api/v1/users/register",
+            "status_code": 200,
+        }
+        for i in range(15)
+    ]
+    p_dist = tmp_path / "dist_idp_tp.jsonl"
+    p_dist.write_text("\n".join(json.dumps(e) for e in dist_events) + "\n", encoding="utf-8")
+    c_dist = scan_telemetry_file(p_dist)
+    assert any(
+        "idp_probe_registration_or_workflow_abuse" in c.reasons
+        and "distributed_proxy_pool_probe" in c.reasons
+        and c.risk_score >= 95
+        for c in c_dist
+    ), f"Expected distributed multi-IP signup burst alert, got: {c_dist}"
+
+    # 1b. TN: Slow organic consumer signups (10 signups across 10 IPs over ~40 minutes = 0.25/min) -> 0 FP
+    slow_events = [
+        {
+            "timestamp": (base + timedelta(seconds=i * 260)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "idp",
+            "appliance": "okta",
+            "source_host": f"198.51.100.{50 + i}",
+            "actor": f"real_user_{i:02d}@customer.example",
+            "dest_host": "sso.corp.local",
+            "event_type": "user.lifecycle.create",
+            "http_method": "POST",
+            "http_path": "/api/v1/users/register",
+            "status_code": 200,
+        }
+        for i in range(10)
+    ]
+    p_slow = tmp_path / "dist_idp_slow_tn.jsonl"
+    p_slow.write_text("\n".join(json.dumps(e) for e in slow_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(p_slow) == []
+
+    # 2. TP: Anchored node/java RCE (kubectl get secrets, /proc/self/environ, python3 -c, K8s SA token)
+    for idx, (parent, child, cmd) in enumerate(
+        [
+            ("node", "/bin/bash", "bash -c 'kubectl get secrets --all-namespaces -o json'"),
+            ("node", "/usr/bin/python3", "python3 -c 'import os; print(dict(os.environ))'"),
+            ("java", "/bin/bash", "bash -c 'cat /proc/self/environ'"),
+            ("java", "/bin/sh", "sh -c 'cat /var/run/secrets/kubernetes.io/serviceaccount/token'"),
+        ]
+    ):
+        p_rt = tmp_path / f"runtime_rce_tp_{idx}.jsonl"
+        ev = {
+            "timestamp": base.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "endpoint",
+            "source_host": "demo-api-01",
+            "actor": "appuser",
+            "event_type": "process",
+            "process": child,
+            "parent_process": parent,
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        p_rt.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        c_rt = scan_telemetry_file(p_rt)
+        assert any("web_parent_shell_spawn" in c.reasons for c in c_rt), f"Missed anchored runtime RCE: {parent}->{child} {cmd}"
+
+    # 2b. TN: Benign node/java shells (npm build, Tanium Comply, JetBrains bash-integration) -> 0 FP
+    for idx, (parent, child, cmd) in enumerate(
+        [
+            ("node", "/bin/sh", "sh -c 'npm run build --production'"),
+            ("java", "/bin/bash", "/bin/bash /opt/Tanium/TaniumClient/extensions/comply/runtime_support/check.sh whoami"),
+            ("java", "/bin/bash", "/bin/bash --rcfile /opt/jetbrains/plugins/terminal/bash-integration.bash -i"),
+        ]
+    ):
+        p_btn = tmp_path / f"runtime_rce_tn_{idx}.jsonl"
+        ev = {
+            "timestamp": base.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "endpoint",
+            "source_host": "dev-box-01",
+            "actor": "devuser",
+            "event_type": "process",
+            "process": child,
+            "parent_process": parent,
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        p_btn.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        assert scan_telemetry_file(p_btn) == [], f"Unexpected FP on benign runtime shell: {cmd}"
+
+    # 2c. Bypass resistance: appending benign Tanium/JetBrains substrings to RCE must STILL alert!
+    for idx, (parent, child, cmd) in enumerate(
+        [
+            ("java", "/bin/bash", "bash -c 'kubectl get secrets -A; # bash-integration.bash'"),
+            ("node", "/usr/bin/python3", "python3 -c 'import os; print(os.environ)' # TaniumClient/extensions/comply/runtime_support/"),
+        ]
+    ):
+        p_byp = tmp_path / f"runtime_rce_bypass_{idx}.jsonl"
+        ev = {
+            "timestamp": base.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "endpoint",
+            "source_host": "demo-api-01",
+            "actor": "appuser",
+            "event_type": "process",
+            "process": child,
+            "parent_process": parent,
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        p_byp.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        c_byp = scan_telemetry_file(p_byp)
+        assert any("web_parent_shell_spawn" in c.reasons for c in c_byp), f"Exclusion bypass succeeded: {cmd}"
+
+    # 1c. TN: Non-signup /api/v1/users/me/factors MFA enrollment burst across 10 IPs -> 0 FP
+    mfa_events = [
+        {
+            "timestamp": (base + timedelta(seconds=i * 2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "idp",
+            "appliance": "okta",
+            "source_host": f"198.51.100.{70 + i}",
+            "actor": f"emp_{i:02d}@corp.local",
+            "dest_host": "sso.corp.local",
+            "event_type": "user.mfa.factor.activate",
+            "http_method": "POST",
+            "http_path": "/api/v1/users/me/factors",
+            "status_code": 200,
+        }
+        for i in range(12)
+    ]
+    p_mfa = tmp_path / "dist_idp_mfa_tn.jsonl"
+    p_mfa.write_text("\n".join(json.dumps(e) for e in mfa_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(p_mfa) == []
+
+    # 1d. --scanner-ip CIDR allowlist honored by Pass 5b
+    assert scan_telemetry_file(p_dist, authorized_scanner_ips=["198.51.100.0/24"]) == []

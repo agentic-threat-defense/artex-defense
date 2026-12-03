@@ -463,13 +463,39 @@ RUNTIME_WEB_PARENTS: tuple[str, ...] = ("java", "java.exe", "node", "node.exe", 
 RUBY2SHELL_CHARSET_RE = re.compile(r"charset\s*=\s*\"?(?:iso[-_]?8859[-_]?1|windows[-_]?1252|latin[-_]?1)\b", re.IGNORECASE)
 RUBY2SHELL_EXPANSION_RE = re.compile(r"(?:(?:%df){4,}|ß{4,}|(?:\\xdf){4,}|(?:\\u00df){4,})", re.IGNORECASE)
 SUSPICIOUS_RUNTIME_SHELL_ARG_RE = re.compile(
-    r"(whoami|\bid\b|nltest|sc\s+query|curl\s|wget\s|invoke-webrequest|-enc(?:odedcommand)?\s|base64|/dev/tcp|\bnc\s)",
+    r"(whoami|\bid\b|nltest|sc\s+query|curl\s|wget\s|invoke-webrequest|-enc(?:odedcommand)?\s|base64|/dev/tcp|"
+    r"\b(?:nc|ncat|socat)\s|\bmkfifo\b|kubectl\s+get\s+secrets?|/var/run/secrets/kubernetes\.io/serviceaccount/token|"
+    r"/proc/(?:self|\d+)/environ|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s)",
     re.IGNORECASE,
 )
 SUSPICIOUS_RUNTIME_NON_FETCH_ARG_RE = re.compile(
-    r"(whoami|\bid\b|nltest|sc\s+query|invoke-webrequest|-enc(?:odedcommand)?\s|base64|/dev/tcp|\bnc\s)",
+    r"(whoami|\bid\b|nltest|sc\s+query|invoke-webrequest|-enc(?:odedcommand)?\s|base64|/dev/tcp|"
+    r"\b(?:nc|ncat|socat)\s|\bmkfifo\b|kubectl\s+get\s+secrets?|/var/run/secrets/kubernetes\.io/serviceaccount/token|"
+    r"/proc/(?:self|\d+)/environ|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s)",
     re.IGNORECASE,
 )
+BENIGN_TANIUM_COMPLY_RE = re.compile(
+    r"tanium\s*client[/\\]extensions[/\\]comply[/\\]runtime_support[/\\]",
+    re.IGNORECASE,
+)
+BENIGN_JETBRAINS_SHELL_RE = re.compile(
+    r"--rcfile\s+\S*bash-integration\.bash(?:\s|$)",
+    re.IGNORECASE,
+)
+RUNTIME_SHELL_NEVER_EXEMPT_RE = re.compile(
+    r"(kubectl|/var/run/secrets|/proc/|/dev/tcp|curl\s|wget\s|invoke-webrequest|-enc(?:odedcommand)?\s|"
+    r"base64|\b(?:nc|ncat|socat)\s|\bmkfifo\b|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s)",
+    re.IGNORECASE,
+)
+
+
+def _is_benign_runtime_shell_cmd(parent_base: str, cmd_raw: str) -> bool:
+    """Strictly allowlist unchained Java-parent Tanium Comply / JetBrains terminal init shells without exploit tokens."""
+    if parent_base not in {"java", "java.exe"}:
+        return False
+    if SHELL_CHAIN_OR_PIPE_RE.search(cmd_raw) or RUNTIME_SHELL_NEVER_EXEMPT_RE.search(cmd_raw):
+        return False
+    return bool(BENIGN_TANIUM_COMPLY_RE.search(cmd_raw) or BENIGN_JETBRAINS_SHELL_RE.search(cmd_raw))
 SHELL_CHAIN_OR_PIPE_RE = re.compile(r"(?:;|&&|\|\||\||`|\$\()")
 HTTP_URL_TOKEN_RE = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
 
@@ -2476,9 +2502,10 @@ def _inspect_window_signals(
                 indicators.add(f"parent_child:{ev['parent_process']}->{ev['process']}")
             elif (
                 parent_base in RUNTIME_WEB_PARENTS
-                and proc_base in SHELL_CHILD_BASES
+                and (proc_base in SHELL_CHILD_BASES or proc_base in WEB_DAEMON_EXTRA_CHILDREN)
                 and SUSPICIOUS_RUNTIME_SHELL_ARG_RE.search(cmd_raw)
                 and not _is_benign_gcp_metadata_probe_cmd(cmd_raw)
+                and not _is_benign_runtime_shell_cmd(parent_base, cmd_raw)
             ):
                 reasons.add("web_parent_shell_spawn")
                 indicators.add(f"runtime_parent_susp_shell:{ev['parent_process']}->{ev['process']}")
@@ -3845,8 +3872,11 @@ def scan_telemetry_file(
             FROM events
             WHERE (
                 LOWER(action) LIKE '%user.lifecycle.create%'
+                OR LOWER(event_type) LIKE '%user.lifecycle.create%'
                 OR LOWER(action) LIKE '%user.account.register%'
+                OR LOWER(event_type) LIKE '%user.account.register%'
                 OR LOWER(action) LIKE '%auth0_signup%'
+                OR LOWER(event_type) LIKE '%auth0_signup%'
                 OR LOWER(http_path) LIKE '%/oauth/register%'
                 OR (LOWER(http_path) LIKE '%/api/v1/users%' AND UPPER(http_method) = 'POST')
             )
@@ -3905,6 +3935,104 @@ def scan_telemetry_file(
                 sample_events=[],
             )
         )
+
+    # Pass 5b: Distributed Multi-IP Self-Service Probe Account Registration Burst (Perplexity Cairn 2026-12 pattern)
+    # Catches 10+ disposable signups rotated across >=5 distinct non-allowlisted proxy IPs (>=8 distinct accounts)
+    # targeting the same IdP tenant at >=1.5/min (exempts single-IP HR/SCIM imports & non-signup /users/me/factors).
+    dist_reg_gap = max(int(session_gap), 300)
+    dist_reg_raw = con.execute(
+        """
+        SELECT
+            COALESCE(NULLIF(dest_host, ''), NULLIF(appliance, ''), 'idp_tenant') AS reg_target,
+            source_host,
+            actor,
+            ts_epoch,
+            appliance
+        FROM events
+        WHERE source_host IS NOT NULL
+          AND source_host <> ''
+          AND LOWER(source_host) <> 'unknown'
+          AND (
+              LOWER(action) LIKE '%user.lifecycle.create%'
+              OR LOWER(event_type) LIKE '%user.lifecycle.create%'
+              OR LOWER(action) LIKE '%user.account.register%'
+              OR LOWER(event_type) LIKE '%user.account.register%'
+              OR LOWER(action) LIKE '%auth0_signup%'
+              OR LOWER(event_type) LIKE '%auth0_signup%'
+              OR (
+                  UPPER(http_method) = 'POST'
+                  AND REGEXP_MATCHES(LOWER(http_path), '(/oauth/register|/api/v1/users(?:/register)?(?:$|\\?))')
+              )
+          )
+        ORDER BY reg_target ASC, ts_epoch ASC
+        """
+    ).fetchall()
+
+    dist_by_target: dict[str, list[tuple[str, str, float, str]]] = {}
+    for dr_target, dr_sh, dr_act, dr_ts, dr_app in dist_reg_raw:
+        if _is_allowlisted_scanner_ip(str(dr_sh), authorized_scanner_ips):
+            continue
+        dist_by_target.setdefault(str(dr_target), []).append(
+            (str(dr_sh), str(dr_act or ""), float(dr_ts), str(dr_app or ""))
+        )
+
+    dr_idx = 0
+    for dr_target, dr_evts in dist_by_target.items():
+        if len(dr_evts) < 10:
+            continue
+        dr_sessions: list[list[tuple[str, str, float, str]]] = []
+        cur_sess: list[tuple[str, str, float, str]] = []
+        for item in dr_evts:
+            if cur_sess and (item[2] - cur_sess[-1][2]) > dist_reg_gap:
+                dr_sessions.append(cur_sess)
+                cur_sess = [item]
+            else:
+                cur_sess.append(item)
+        if cur_sess:
+            dr_sessions.append(cur_sess)
+
+        for dr_sess_num, s_evts in enumerate(dr_sessions, start=1):
+            dr_cnt = len(s_evts)
+            dr_ips = len({e[0] for e in s_evts})
+            dr_accts = len({e[1] for e in s_evts if e[1]})
+            dr_min = s_evts[0][2]
+            dr_max = s_evts[-1][2]
+            dr_span = max(dr_max - dr_min, 1.0)
+            dr_epm = (dr_cnt / dr_span) * 60.0
+            if dr_cnt < 10 or dr_ips < 5 or dr_accts < 8 or dr_epm < 1.5:
+                continue
+            dr_idx += 1
+            dr_app = next((e[3] for e in s_evts if e[3]), "okta")
+            dr_reasons = ["idp_probe_registration_or_workflow_abuse", "distributed_proxy_pool_probe"]
+            dr_risk, dr_tier = compute_risk_score(dr_reasons)
+            candidates.append(
+                CandidateWindow(
+                    window_id=f"IDPDISTREG{dr_idx:03d}-{dr_target}-S{dr_sess_num}",
+                    source_host=dr_target,
+                    actor=f"{dr_accts}_distributed_probe_accounts",
+                    surface="cloud_iam",
+                    appliance=dr_app,
+                    start_time=datetime.fromtimestamp(dr_min, tz=timezone.utc),
+                    end_time=datetime.fromtimestamp(dr_max, tz=timezone.utc),
+                    reasons=dr_reasons,
+                    risk_score=dr_risk,
+                    alert_tier=dr_tier,  # type: ignore[arg-type]
+                    matched_indicators=[
+                        f"distributed_probe_registrations:{dr_cnt}",
+                        f"distinct_source_ips:{dr_ips}",
+                        f"distinct_actors:{dr_accts}",
+                    ],
+                    cadence=CadenceStats(
+                        event_count=dr_cnt,
+                        window_seconds=round(dr_span, 2),
+                        events_per_minute=round(dr_epm, 2),
+                        error_count=0,
+                        error_ratio=0.0,
+                        unique_targets=dr_accts or 1,
+                    ),
+                    sample_events=[],
+                )
+            )
 
     # Sixth pass: Server Callback to Probing IP (Zero-IOC cross-direction RCE/SSRF/OOB correlation)
     # Catches any target server initiating an outbound connection back to the exact IP that probed it <=10m prior
