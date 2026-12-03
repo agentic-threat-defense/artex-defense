@@ -11,6 +11,7 @@ references:
   - https://x.com/BushidoToken/status/2123820659646054782
   - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
   - https://www.wiz.io/blog/agentic-offensive-frameworks-intent-ids-artex-cairn
+  - https://www.perplexity.ai/hub/blog/how-perplexity-defended-against-an-autonomous-ai-attacker
 author: ARTEX Defensive Research Workbench
 date: 2026-11-20
 tags:
@@ -40,6 +41,18 @@ detection:
     c-uri|re:
       - '/_i[0-9]{2,6}_probe(_[a-zA-Z0-9_-]+)?([/?&#]|$)'
       - '(^|[/_-])i[0-9]{2,6}-probe([/?&#]|$)'
+  selection_obfuscated_imds_ssrf:
+    c-uri|contains:
+      - '0xa9fea9fe'
+      - '0xa9feaa02'
+      - '0xa9.0xfe.0xa9.0xfe'
+      - '0251.0376.0251.0376'
+      - '169.254.43518'
+      - '::ffff:a9fe:a9fe'
+      - 'fd00:ec2::254'
+  selection_obfuscated_imds_decimal:
+    c-uri|re:
+      - '(^|[/:@=?&#])(2852039166|2852039170)([/:?&#]|$)'
   selection_ua:
     cs-user-agent|contains:
       - 'security-testing; authorized'
@@ -54,7 +67,7 @@ detection:
       - 'Mozilla/5.0 (ARTEX)'
       - 'artex-agent'
       - 'artex-judge-'
-  condition: selection_canary_uri or selection_bitrise_probe or selection_ua
+  condition: selection_canary_uri or selection_bitrise_probe or selection_obfuscated_imds_ssrf or selection_obfuscated_imds_decimal or selection_ua
 falsepositives:
   - Authorized red-team exercises explicitly using recon-audit or security-testing user agents.
 level: high

@@ -1054,3 +1054,72 @@ def test_real_chromium_playwright_stealth_evasion_beats_ja4_ua_but_caught_by_dur
     tn_path = tmp_path / "benign_real_chromium_tn.jsonl"
     tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
     assert scan_telemetry_file(tn_path, canary_paths=[canary_route]) == []
+
+
+def test_obfuscated_imds_ssrf_decimal_hex_octal_ipv6(tmp_path: Path) -> None:
+    """Catch Cairn-style decimal/hex/octal/IPv6 IMDS SSRF obfuscation on web & endpoint with 0 FP on normal IDs."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    base = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+    obfuscated_web_urls = [
+        "/api/fetch?url=http://2852039166/latest/meta-data/",
+        "/api/fetch?url=http://2852039170/v2/credentials",
+        "/api/fetch?url=http://0xa9fea9fe/latest/meta-data/iam/",
+        "/api/fetch?url=http://0xa9.0xfe.0xa9.0xfe/latest/meta-data/",
+        "/api/fetch?url=http://0251.0376.0251.0376/latest/meta-data/",
+        "/api/fetch?url=http://169.254.43518/latest/meta-data/",
+        "/api/fetch?url=http://[::ffff:a9fe:a9fe]/latest/meta-data/",
+        "/api/fetch?url=http://[fd00:ec2::254]/latest/meta-data/",
+    ]
+    for idx, uri in enumerate(obfuscated_web_urls):
+        p = tmp_path / f"obf_imds_web_{idx}.jsonl"
+        ev = {
+            "timestamp": (base + timedelta(seconds=idx)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "web_portal",
+            "source_host": f"198.51.100.{10 + idx}",
+            "dest_host": "app.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": uri,
+            "user_agent": "Mozilla/5.0",
+            "status_code": 400,
+        }
+        p.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        cands = scan_telemetry_file(p)
+        assert any("web_ssrf_or_upload_webshell" in c.reasons for c in cands), f"Missed obfuscated IMDS web SSRF: {uri}"
+
+    # Endpoint command-line decimal/hex IMDS check
+    ep_path = tmp_path / "obf_imds_ep.jsonl"
+    ep_ev = {
+        "timestamp": base.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "surface": "endpoint",
+        "source_host": "web-01.corp.local",
+        "actor": "www-data",
+        "event_type": "process",
+        "process": "/usr/bin/curl",
+        "parent_process": "bash",
+        "command_line": "curl -s http://0xa9fea9fe/latest/meta-data/iam/security-credentials/",
+        "status_code": 0,
+    }
+    ep_path.write_text(json.dumps(ep_ev) + "\n", encoding="utf-8")
+    ep_cands = scan_telemetry_file(ep_path)
+    assert any("web_ssrf_or_upload_webshell" in c.reasons for c in ep_cands)
+
+    # Negative control: normal Unix epoch timestamp and longer numeric order ID containing 2852039166 digits -> 0 FP
+    tn_path = tmp_path / "obf_imds_tn.jsonl"
+    tn_events = [
+        {
+            "timestamp": base.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "surface": "web_portal",
+            "source_host": "198.51.100.99",
+            "dest_host": "app.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/api/v1/orders/928520391660?ts=1764710400",
+            "user_agent": "Mozilla/5.0",
+            "status_code": 200,
+        }
+    ]
+    tn_path.write_text("\n".join(json.dumps(e) for e in tn_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(tn_path) == []

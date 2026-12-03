@@ -42,7 +42,16 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
        is_4xx = status_num >= 400 AND status_num < 500,
        is_2xx = status_num >= 200 AND status_num < 300,
        is_ssrf = full_low LIKE "*169.254.169.254*"
+              OR full_low LIKE "*169.254.170.2*"
               OR full_low LIKE "*metadata.google.internal*"
+              OR full_low LIKE "*0xa9fea9fe*"
+              OR full_low LIKE "*0xa9feaa02*"
+              OR full_low LIKE "*0xa9.0xfe.0xa9.0xfe*"
+              OR full_low LIKE "*0251.0376.0251.0376*"
+              OR full_low LIKE "*169.254.43518*"
+              OR full_low LIKE "*::ffff:a9fe:a9fe*"
+              OR full_low LIKE "*fd00:ec2::254*"
+              OR full_low RLIKE "(.*[/:@=?#\\&])?(2852039166|2852039170)([/:?#\\&].*)?"
 | STATS
     total_reqs = COUNT(*),
     distinct_paths = COUNT_DISTINCT(path_low),
@@ -162,7 +171,8 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
   AND (
       has_interactive_redir
       OR cmd_norm RLIKE "(.*[/ ';])?(whoami|nltest|sc(\\.exe)? +query|net(\\.exe)? +(user|group|localgroup)|(cat|head|tail|grep|awk|sed|cut) +.*/etc/(passwd|shadow)|certutil|bitsadmin|invoke-webrequest|iwr +https?:|-enc(odedcommand)? +|base64|(nc|ncat|socat) +|mkfifo|chmod +\\+x|(python3?|perl|ruby) +-[ce] +|php +-r +).*"
-      OR cmd_low RLIKE ".*(/dev/tcp/|169\\.254\\.169\\.254|oast\\.(live|fun|me|pro|site|online)|interact\\.sh|dnslog\\.cn|webhook\\.site).*"
+      OR cmd_low RLIKE ".*(/dev/tcp/|169\\.254\\.169\\.254|169\\.254\\.170\\.2|0xa9fe(a9fe|aa02)|0xa9\\.0xfe\\.0xa9\\.0xfe|0251\\.0376\\.0251\\.0376|169\\.254\\.43518|::ffff:a9fe:a9fe|fd00:ec2::254|oast\\.(live|fun|me|pro|site|online)|interact\\.sh|dnslog\\.cn|webhook\\.site).*"
+      OR cmd_low RLIKE "(.*[/:@=?#\\& '])?(2852039166|2852039170)([/:?#\\& '].*)?"
       OR (
           cmd_norm RLIKE "(.*[/ ';])?(curl|wget) +.*"
           AND NOT (

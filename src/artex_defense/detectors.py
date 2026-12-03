@@ -802,15 +802,22 @@ CLOUD_AUTH_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Web SSRF (cloud metadata) & upload-directory executable script creation/execution
+# Web SSRF (cloud metadata, including decimal/hex/octal/IPv6 IMDS obfuscation observed in Cairn campaigns)
+_OBFUSCATED_IMDS_PATTERN = (
+    r"169\.254\.169\.254|169\.254\.170\.2|100\.100\.100\.200/latest|"
+    r"(?:^|[^0-9])(?:2852039166|2852039170)(?:[^0-9]|$)|"
+    r"0xa9fe(?:a9fe|aa02)|0xa9\.0xfe\.0xa9\.0xfe|0xa9\.0xfe\.0xaa\.0x0?2|"
+    r"0251\.0376\.0251\.0376|0251\.0376\.0252\.0{0,3}2|"
+    r"169\.254\.43518|::ffff:(?:a9fe:a9fe|169\.254\.169\.254)|fd00:ec2::254"
+)
 WEB_SSRF_METADATA_RE = re.compile(
-    r"(169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|100\.100\.100\.200/latest)",
+    rf"({_OBFUSCATED_IMDS_PATTERN}|metadata\.google\.internal)",
     re.IGNORECASE,
 )
-# Endpoint command-line IMDS checks: AWS/Alibaba IMDS always alerts, while routine GCP metadata.google.internal
-# health/zone probes from Java/Node/GCE SDKs only alert when targeting tokens/service-accounts/ssh-keys/piping.
+# Endpoint command-line IMDS checks: AWS/Alibaba IMDS (literal or obfuscated) always alerts, while routine GCP
+# metadata.google.internal health/zone probes from Java/Node/GCE SDKs only alert when targeting tokens/keys/piping.
 CMD_IMDS_ALWAYS_RE = re.compile(
-    r"(169\.254\.169\.254|169\.254\.170\.2|100\.100\.100\.200/latest)",
+    rf"({_OBFUSCATED_IMDS_PATTERN})",
     re.IGNORECASE,
 )
 GCP_SENSITIVE_METADATA_RE = re.compile(
