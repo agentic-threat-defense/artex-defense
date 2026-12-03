@@ -362,3 +362,101 @@ def test_splunk_and_databricks_durable_top5_packs_pass_hygiene() -> None:
     # Confirm both packs enforce authoritative AWS Console sessionContext + non-AKIA hygiene
     assert "sessionContext.attributes.creationDate" in spl and "^AKIA" in spl
     assert "session_creation_date IS NOT NULL" in sql and "AKIA%" in sql
+
+
+def test_noise_reduction_hunt_only_kc_long_and_404_mcp_census(tmp_path: Path) -> None:
+    """Multi-tenant noise reduction regressions grounded in live passive-sensor telemetry:
+    1. 404-only GET /mcp + /sse internet census bots (e.g. Infrawatch) stay in `hunt` tier (risk=60),
+       while live non-404 (200/401/405) or POST MCP/GraphQL engagement elevates to `alert` tier (risk=80).
+    2. Repeated single-surface `hunt`-only windows (e.g. twice-daily Go-http-client open-proxy sweeps)
+       do NOT stitch into KC-* or KC-LONG-* storylines, while alert-tier or cross-surface windows still do.
+    """
+    from datetime import datetime, timezone
+
+    from artex_defense.detectors import correlate_kill_chains
+    from artex_defense.schemas import CadenceStats, CandidateWindow
+
+    # 1a. 404-only GET /mcp + /sse census scan -> hunt tier (60), never alert tier
+    census_events = [
+        {
+            "timestamp": f"2026-12-03T05:09:3{i}Z",
+            "surface": "web_portal",
+            "source_host": "198.51.100.112",
+            "actor": "198.51.100.112",
+            "dest_host": "app.corp.local",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": p,
+            "user_agent": "Mozilla/5.0 (compatible; Infrawatch/1.0; +https://infrawat.ch/)",
+            "status_code": 404,
+        }
+        for i, p in enumerate(["/api/mcp", "/mcp", "/sse"])
+    ]
+    p_census = tmp_path / "mcp_404_census.jsonl"
+    p_census.write_text("\n".join(json.dumps(e) for e in census_events) + "\n", encoding="utf-8")
+    c_census = scan_telemetry_file(p_census)
+    assert len(c_census) == 1
+    assert c_census[0].reasons == ["graphql_or_ai_mcp_discovery_probe"]
+    assert c_census[0].risk_score == 60
+    assert c_census[0].alert_tier == "hunt"
+
+    # 1b. Live MCP surface engagement (401/200 or POST) -> alert tier (80)
+    live_mcp_events = [
+        {**census_events[0], "status_code": 404},
+        {**census_events[1], "http_method": "POST", "status_code": 200},
+    ]
+    p_live = tmp_path / "mcp_live_engagement.jsonl"
+    p_live.write_text("\n".join(json.dumps(e) for e in live_mcp_events) + "\n", encoding="utf-8")
+    c_live = scan_telemetry_file(p_live)
+    assert len(c_live) == 1
+    assert "graphql_or_ai_mcp_discovery_probe" in c_live[0].reasons
+    assert "ai_mcp_live_surface_engagement" in c_live[0].reasons
+    assert c_live[0].risk_score == 80
+    assert c_live[0].alert_tier == "alert"
+
+    # 2a. Repeated single-surface hunt-only windows (12h apart) -> 0 KC-LONG storylines
+    cad = CadenceStats(
+        event_count=8,
+        window_seconds=2.0,
+        events_per_minute=240.0,
+        error_count=8,
+        error_ratio=1.0,
+        unique_targets=2,
+    )
+    h1 = CandidateWindow(
+        window_id="W001-proxy",
+        start_time=datetime(2026, 12, 3, 8, 4, 20, tzinfo=timezone.utc),
+        end_time=datetime(2026, 12, 3, 8, 4, 21, tzinfo=timezone.utc),
+        surface="web_portal",
+        source_host="198.51.100.196",
+        actor="198.51.100.196",
+        reasons=["agentic_user_agent_burst"],
+        matched_indicators=["agentic_ua:Go-http-client/1.1"],
+        risk_score=60,
+        alert_tier="hunt",
+        cadence=cad,
+        sample_events=[],
+    )
+    h2 = h1.model_copy(
+        update={
+            "window_id": "W002-proxy",
+            "start_time": datetime(2026, 12, 3, 20, 7, 37, tzinfo=timezone.utc),
+            "end_time": datetime(2026, 12, 3, 20, 7, 38, tzinfo=timezone.utc),
+        }
+    )
+    assert correlate_kill_chains([h1, h2]) == []
+
+    # 2b. Short-horizon single-surface hunt-only windows (10m apart) -> 0 KC storylines
+    h3 = h1.model_copy(
+        update={
+            "window_id": "W003-proxy",
+            "start_time": datetime(2026, 12, 3, 8, 14, 20, tzinfo=timezone.utc),
+            "end_time": datetime(2026, 12, 3, 8, 14, 21, tzinfo=timezone.utc),
+        }
+    )
+    assert correlate_kill_chains([h1, h3]) == []
+
+    # 2c. Once at least one window is alert-tier, KC-LONG-* still stitches across the 12h gap
+    a2 = h2.model_copy(update={"risk_score": 85, "alert_tier": "alert", "reasons": ["web_ssrf_or_upload_webshell"]})
+    chains = correlate_kill_chains([h1, a2])
+    assert len(chains) == 1 and chains[0].storyline_id == "KC-LONG-001"

@@ -246,7 +246,8 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "browser_ua_stack_impersonation": 65,
     "malformed_llm_browser_ua_cluster": 60,
     "web_error_handling_calibration": 70,
-    "graphql_or_ai_mcp_discovery_probe": 70,
+    "graphql_or_ai_mcp_discovery_probe": 60,
+    "ai_mcp_live_surface_engagement": 20,
     "ja4_client_stack_whiplash": 60,
     "ja4_proxy_collapse_multi_ua": 60,
     "touch_and_bail_edr_evasion": 70,
@@ -2022,6 +2023,7 @@ def _inspect_window_signals(
     saw_graphql_introspection = False
     post_introspection_api_hits = 0
     ai_mcp_discovery_paths: set[str] = set()
+    saw_ai_mcp_live_engagement = False
     sensitive_files_touched: set[str] = set()
     saw_relocated_sideload_host = False
     saw_sideload_config_bin = False
@@ -2513,6 +2515,8 @@ def _inspect_window_signals(
             post_introspection_api_hits += 1
         if not is_workstation and ev_path and AI_MCP_DISCOVERY_PATH_RE.search(ev_path):
             ai_mcp_discovery_paths.add(_normalize_api_path(ev_path).lower())
+            if (status in {200, 201, 202, 204, 401, 405}) or ev_method in {"POST", "PUT", "PATCH"}:
+                saw_ai_mcp_live_engagement = True
 
         # FoxIO JA4 / JA4H stack whiplash tracking
         if ev.get("ja4"):
@@ -2775,6 +2779,8 @@ def _inspect_window_signals(
         reasons.add("cloud_ec2_role_external_replay")
     if (saw_graphql_introspection and post_introspection_api_hits >= 2) or len(ai_mcp_discovery_paths) >= 2:
         reasons.add("graphql_or_ai_mcp_discovery_probe")
+        if (saw_graphql_introspection and post_introspection_api_hits >= 2) or saw_ai_mcp_live_engagement:
+            reasons.add("ai_mcp_live_surface_engagement")
         if ai_mcp_discovery_paths:
             indicators.add("ai_mcp_paths:" + ",".join(sorted(ai_mcp_discovery_paths)))
     if len(sensitive_files_touched) >= 3 and span_seconds <= 45.0:
@@ -4825,6 +4831,9 @@ def correlate_kill_chains(
         appliances = sorted({c.appliance for c in grp if c.appliance})
         if len(surfaces) < 2 and len(grp) < 2:
             continue
+        # Single-surface hunt-only windows (e.g. repeated Go-http-client open-proxy sweeps) must not form kill chains
+        if len(surfaces) < 2 and not any(c.alert_tier == "alert" for c in grp):
+            continue
 
         start = min(c.start_time for c in grp)
         end = max(c.end_time for c in grp)
@@ -4859,6 +4868,10 @@ def correlate_kill_chains(
     for lgrp in long_groups:
         if len(lgrp) < 2:
             continue
+        l_surfaces = sorted({c.surface for c in lgrp if c.surface != "unknown"})
+        # Require at least one alert-tier window (or multi-surface progression) before emitting KC-LONG-*
+        if len(l_surfaces) < 2 and not any(c.alert_tier == "alert" for c in lgrp):
+            continue
         start = min(c.start_time for c in lgrp)
         end = max(c.end_time for c in lgrp)
         span_sec = (end - start).total_seconds()
@@ -4877,7 +4890,7 @@ def correlate_kill_chains(
                 start_time=start,
                 end_time=end,
                 duration_minutes=duration_min,
-                surfaces_involved=sorted({c.surface for c in lgrp if c.surface != "unknown"}),
+                surfaces_involved=l_surfaces,
                 appliances_involved=sorted({c.appliance for c in lgrp if c.appliance}),
                 actors=sorted({c.actor for c in lgrp}),
                 hosts=hosts_involved,
