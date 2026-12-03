@@ -46,11 +46,15 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 //        Routine EDR/AV service checks are separated into Tier 2 LFO hunt T2-H.)
 #event_simpleName=ProcessRollup2
 | not (ImageFileName=/[\/\\](git|rg|grep|egrep|fgrep|less|cat|vim|nvim|code|pytest|python3?|md5sum|sha256sum)(\.exe)?$/i AND CommandLine=/artex[-_]defense/i)
-| ImageFileName=/([\/\\]ProgramData[\/\\]artx5v[\/\\]|[\/\\]ScopeWeaver(\.exe)?$|[\/\\]artex-(server|worker|pro|mx)(\.exe)?$|[\/\\](wisp|sharphound|bloodhound)(\.exe)?$)/i
-  OR CommandLine=/(?i)(artx5v|ScopeWeaver|AntiFox|Pojun|FORANG|sco-fix2|guanlan\s*sec|tomicdd\/artex|congdonglinux\/artex|norma-agent|norma\/[0-9]|artex-enrich\/|artex-readonly\/|ARTEX-worker\/|artex-selfupdate|LLMLeak-RedTeam\/|authorized-exposure-audit|authorized-security-research|ArtexProbe|CyberStrikeAI|graphics-hook-filter64\.dll|graphics-hook_config\.bin|artex_config\.json|artex\.yaml|mitmproxy-ca-cert\.pem|traffic\/_index\/index\.sqlite|\/Inform\/logger\/|(?:^|[\s\/:"'])xcai\.(com|pro)\b|lsadump::|sekurlsa::|adaptixc2|\bwisp[-_]?c2\b|ligolo-agent|\bntlmrelayx\b|\bsmbserver\.py\b|\bsecretsdump\b|\bpetitpotam\b|\bcertipy\b|\bkerbrute\b|\bbloodhound-(?:python|ce)\b|\bsharphound\b|\bldapdomaindump\b|\bevil-winrm\b|\bnetexec\b)/
+| ImageFileName=/([\/\\]ProgramData[\/\\]artx5v[\/\\]|[\/\\]ScopeWeaver(\.exe)?$|[\/\\]artex-(server|worker|pro|mx)(\.exe)?$|[\/\\](wisp|frpc|sharphound|bloodhound)(\.exe)?$)/i
+  OR (ImageFileName=/^\/memfd:/i AND NOT ImageFileName=/^\/memfd:runc_cloned(?:$|[:\s(])/i)
+  OR CommandLine=/^\s*\[kworker\/[a-z0-9:._-]+\](?:\s|$)/i
+  OR CommandLine=/(?i)(artx5v|ScopeWeaver|AntiFox|Pojun|FORANG|sco-fix2|guanlan\s*sec|tomicdd\/artex|congdonglinux\/artex|norma-agent|norma\/[0-9]|artex-enrich\/|artex-readonly\/|ARTEX-worker\/|artex-selfupdate|LLMLeak-RedTeam\/|authorized-exposure-audit|authorized-security-research|ArtexProbe|CyberStrikeAI|graphics-hook-filter64\.dll|graphics-hook_config\.bin|artex_config\.json|artex\.yaml|mitmproxy-ca-cert\.pem|traffic\/_index\/index\.sqlite|\/Inform\/logger\/|(?:^|[\s\/:"'])xcai\.(com|pro)\b|lsadump::|sekurlsa::|adaptixc2|\bwisp[-_]?c2\b|ligolo-agent|\bfrpc\.(?:toml|ini|ya?ml|json)\b|\bntlmrelayx\b|\bsmbserver\.py\b|\bsecretsdump\b|\bpetitpotam\b|\bcertipy\b|\bkerbrute\b|\bbloodhound-(?:python|ce)\b|\bsharphound\b|\bldapdomaindump\b|\bevil-winrm\b|\bnetexec\b)/
   OR CommandLine=/(?:^|[\s"'\/\\])(responder[\/\\]responder\.py|coercer[\/\\]coercer\.py)(?:$|[\s"'])/i
   OR CommandLine=/\bcoercer(?:\.py)?\s+(coerce|scan|fuzz)\b/i
   OR (CommandLine=/(?i)\bchisel\b/ AND CommandLine=/(?i)\bclient\b/)
+  OR (CommandLine=/(?i)-server=\S+/ AND CommandLine=/(?i)-vkey=\S+/)
+  OR (ImageFileName=/[\/\\]npc(\.exe)?$/i AND CommandLine=/(?i)-(?:server|config)=/)
   OR ((ImageFileName=/[\/\\]vshell(\.exe)?$/i OR CommandLine=/(?i)\bvshell\b/) AND NOT (ImageFileName=/VanDyke\s+Software[\/\\]VShell/i OR CommandLine=/(?i)(VsDevShell|VisualStudio\.DevShell|VanDyke\s+Software[\/\\]VShell)/))
 | groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)

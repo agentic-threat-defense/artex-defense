@@ -2,23 +2,31 @@ title: Autonomous Agentic Linux Staging C Compilation, Proxychains/AD Pivot, or 
 id: 9f4e2a17-6b3c-4d8e-9a51-2c7b80e4d312
 status: experimental
 description: >
-  Detects Linux post-exploitation staging, pivoting, and ARTEX operator-host behaviors:
+  Detects Linux post-exploitation staging, pivoting, fileless execution, and ARTEX operator-host behaviors:
   on-box C/C++ compilation (gcc, g++, clang, cc) targeting volatile staging directories
-  (/tmp, /dev/shm, /var/tmp) outside package managers, proxychains/chisel/Impacket/NetExec
-  pivoting, and ARTEX task/mitmproxy/Docker host artifacts.
+  (/tmp, /dev/shm, /var/tmp) outside package managers, proxychains/chisel/FRP/NPS/Impacket/NetExec
+  pivoting, fileless /memfd: execution (excluding runc container self-re-exec), userland [kworker/...]
+  process masquerading (VShell/SNOWLIGHT), and ARTEX task/mitmproxy/Docker host artifacts.
 references:
   - https://www.ic3.gov/CSA/2026/261113.pdf
   - https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf
   - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
+  - https://github.com/ThreatDefence/agentic-attack-detections
+  - https://www.sysdig.com/blog/unc5174-chinese-threat-actor-vshell
+  - https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-038a
   - https://github.com/theori-io/aipt-detections
 author: ARTEX Defensive Research Workbench
 date: 2026-11-22
+modified: 2026-12-03
 tags:
   - attack.defense_evasion
   - attack.command_and_control
   - attack.lateral_movement
   - attack.t1027.004
+  - attack.t1036.004
   - attack.t1090.001
+  - attack.t1572
+  - attack.t1620
 logsource:
   category: process_creation
   product: linux
@@ -56,6 +64,38 @@ detection:
     CommandLine|contains|all:
       - 'chisel'
       - 'client'
+  selection_frp_img:
+    Image|endswith:
+      - '/frpc'
+  selection_frp_cfg:
+    CommandLine|contains:
+      - 'frpc.toml'
+      - 'frpc.ini'
+      - 'frpc.yaml'
+      - 'frpc.yml'
+      - 'frpc.json'
+  selection_nps_flags:
+    CommandLine|contains|all:
+      - '-server='
+      - '-vkey='
+  selection_npc_linux:
+    Image|endswith:
+      - '/npc'
+    CommandLine|contains:
+      - '-server='
+      - '-config='
+  selection_memfd_exec:
+    Image|startswith:
+      - '/memfd:'
+  filter_runc_memfd:
+    Image:
+      - '/memfd:runc_cloned:/proc/self/exe'
+      - '/memfd:runc_cloned:/proc/self/exe (deleted)'
+      - '/memfd:runc_cloned'
+      - '/memfd:runc_cloned (deleted)'
+  selection_kworker_masquerade:
+    CommandLine|startswith:
+      - '[kworker/'
   selection_linux_pivot_tools:
     CommandLine|contains:
       - 'ligolo-agent'
@@ -107,8 +147,9 @@ detection:
       - 'RemoteForward'
     CommandLine|contains|all:
       - ':'
-  condition: (selection_compiler and selection_staging_path and not filter_legit_builds) or selection_proxychains or selection_chisel_linux or selection_linux_pivot_tools or selection_ruby_web_shell or selection_temp_cloudflared or selection_artex_linux_host or selection_ssh_reverse_tunnel
+  condition: (selection_compiler and selection_staging_path and not filter_legit_builds) or selection_proxychains or selection_chisel_linux or selection_frp_img or selection_frp_cfg or selection_nps_flags or selection_npc_linux or (selection_memfd_exec and not filter_runc_memfd) or selection_kworker_masquerade or selection_linux_pivot_tools or selection_ruby_web_shell or selection_temp_cloudflared or selection_artex_linux_host or selection_ssh_reverse_tunnel
 falsepositives:
   - Dedicated CI/CD build servers compiling temporary probes in /tmp (exclude known CI/build hosts).
-  - Authorized red-team jump hosts running Proxychains, Chisel, or Impacket.
+  - Authorized red-team jump hosts running Proxychains, Chisel, FRP, NPS, or Impacket.
+  - Non-runc container runtimes or custom packers that execute binaries from anonymous memfd descriptors (add their exact memfd prefix to filter_runc_memfd).
 level: high

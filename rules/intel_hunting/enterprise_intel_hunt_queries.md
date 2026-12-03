@@ -81,7 +81,7 @@ host.services:(port=8080 and endpoints.http.body=~"(?i)(Sub2API|Subscription to 
 | **ARTEX** *(+ AntiFox)* | `8787`, `8788`, `8790`, `8890`, `18899`, `443` | `-576220750`, `-1898746557` *(newer `0.3.16+` builds; invert `!=` with `body="/function/tasks"` to isolate rebrands)* | — *(use Next.js stylesheet SHA-256s above)* | `Issuer O=ARTEX` *(Hunt.io)*; Go Fiber `401` (`Basic realm="Restricted"`, `application/json`, `Content-Length: 48`, low conf); AntiFox SAN `^antifox\..+\.nip\.io$` |
 | **CyberStrikeAI** *(OSS removed `2026-11-26` → **RedAgents** Enterprise; watch unofficial forks)* | `5001`–`5003`, `8082` | `-1349384020` | `483ddc84a99698971d21d4ac6eb6057fbedb575ab12d7cff51434b305665d4b7` | `Subject CN=CyberStrikeAI` |
 | **PentAGI** | `8443` | `1567951828`, `535491455`, `-1596753120` | `2a620e3c5f7b49dfc6f5278352607f7931f8c38ef9d4689908af65538dd95366`<br>`c3667d36ed782d868a693a16530bd91df49417b6ece9ab63f57a1cacdeebc773`<br>`ec0eb56172d3c3fd926c7cee40c36624aee63369f3fab227408b5575756232bb` | `Issuer CN=PentAGI CA`; `SAN=pentagi.local` |
-| **Cairn** *(CL-STA-1238 fork)* | `8081` | — | — | `Subject CN` contains `Cairn auto-generated TLS certificate`; `Subject O=Cairn Platform` |
+| **Cairn** *(CL-STA-1238 / 衍迹)* | `8000`, `8081` | `762324858` *(SVG favicon — Athar PR #138)* | — | `Subject CN` contains `Cairn auto-generated TLS certificate`; `Subject O=Cairn Platform`; rename-resilient CSS `reasonBeaconPulse` + `/static/vendor/cytoscape-{elk,klay}.js`; JSON keys `unclaimed_intent_count` + `working_intent_count` + `bootstrap_enabled`; CN title `衍迹` *(ThreatDefence #72)* |
 | **LuaN1aoAgent** *(鸾鸟)* | `8787` | — | — | Exact HTML title `鸾鸟渗透智能体 · Agent Workbench` *(exclude generic `Agent Workbench`)* |
 | **PentestCode** *(OpenCode fork)* | `4096` | — | — | Exact HTML title `PentestCode` *(exclude `PentestCode — Security, Orchestrated.`)* |
 | **Xalgorix** | `9137` | — | — | Exact HTML title `Xalgorix — Security Scanner` *(exclude `Security Scanner` / `Access Terminal`)* |
@@ -97,6 +97,14 @@ host.services:(port=8080 and endpoints.http.body=~"(?i)(Sub2API|Subscription to 
 | **open-kritt** | `5173` | — | — | Exact HTML title `open·kritt` *(exclude `kritt.ai` product site)* |
 | **cyber-harness** *(medium-confidence hunt pivot only)* | `8080` | — | — | Exact HTML title `Cyber` **AND** body contains `cyber-theme` (`localStorage.getItem('cyber-theme')`) |
 | **RedCell** *(medium-confidence hunt pivot only)* | `80`, `443`, `5183` | — | — | Exact HTML title `REDCELL` *(verify context; unrelated sites may share title)* |
+| **HexStrike-AI** *(Athar PR #138)* | `8888` | — | — | API body contains `HexStrike AI Tools API Server is operational` + `"total_tools_count"` + `"category_stats"` |
+| **Clearwing** *(Athar PR #138)* | Web UI | — | — | Exact HTML title `Clearwing` + body `<h1>Clearwing</h1>`, `id="conn-status"`, `id="ops-panel"` |
+| **Kestrel Agent** *(Athar PR #138)* | Web UI | — | — | Exact HTML title `Kestrel Agent - Dashboard` + body `rolldown-runtime-` & `react-vendor-` |
+| **NeuroSploit** *(Athar PR #138)* | Web UI | `-1162147578` | — | Exact HTML title `NeuroSploit` + body `/vendor/xterm.css` + `Autonomous offensive security` |
+| **Pentest-AI** *(Athar PR #138)* | Web UI | — | — | Exact HTML title `pentest-ai · dashboard` + body `dashboard.js` + `Specialist agents` |
+| **Pentest Copilot** *(Athar PR #138)* | Web UI | `1206584273` | — | Exact HTML title `Pentest Copilot - Bugbase` *(pair with favicon mmh3 `1206584273`)* |
+| **Pentest Swarm AI** *(Athar PR #138)* | Web UI | — | — | Exact HTML title `Pentest Swarm Operations Deck` + body `#critflash.fire{animation:critpulse` |
+| **VulnClaw** *(Athar PR #138)* | Web UI | — | — | Exact HTML title `VulnClaw Web UI` or `VulnClaw Web — Build frontend` *(with FastAPI static markers)* |
 - Session cookie: `artex_token=`
 - **Unauthenticated Control-Plane Health Fingerprint (`GET /api/health` → JSON `"service":"artex"`):** Query **passively** via Censys/Shodan/FOFA/Hunt.io before considering any blocklist action (avoid active probing from corporate egress, which tips off operators and may hit compromised third-party hosts):
   - **Censys Platform (CenQL):** ``host.services.endpoints:(path="/api/health" and http.body=~`"service"\s*:\s*"artex"`)`` *(or body-only passive pivot: ``host.services.endpoints.http.body=~`"service"\s*:\s*"artex"` ``)*

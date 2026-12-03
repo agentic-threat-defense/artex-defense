@@ -1271,3 +1271,116 @@ def test_distributed_idp_signup_burst_and_anchored_runtime_rce(tmp_path: Path) -
 
     # 1d. --scanner-ip CIDR allowlist honored by Pass 5b
     assert scan_telemetry_file(p_dist, authorized_scanner_ips=["198.51.100.0/24"]) == []
+
+
+def test_linux_memfd_kworker_masquerade_and_frp_nps_tunnels(tmp_path: Path) -> None:
+    """Regression: Linux fileless /memfd: execution, fake [kworker/...] execve masquerading,
+    and FRP/NPS reverse-tunnel clients across engine + Linux/Windows Sigma rules, with anchored
+    runc_cloned and benign admin/game-tool FP exclusions."""
+    import json
+    from datetime import datetime, timezone
+
+    import yaml
+
+    from artex_defense.eval_harness import evaluate_sigma_rule_on_events
+
+    rules_dir = Path(__file__).resolve().parent.parent / "rules" / "sigma"
+    lnx_rule = yaml.safe_load(
+        (rules_dir / "artex_linux_staging_compiler_and_proxychains_pivot.yml").read_text(encoding="utf-8")
+    )
+    win_rule = yaml.safe_load(
+        (rules_dir / "artex_post_exploit_ad_and_followon_c2.yml").read_text(encoding="utf-8")
+    )
+    base_ts = datetime(2026, 12, 3, 15, 0, 0, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # 1. Linux TPs: /memfd: payload, /memfd:runc_cloned_evil bypass attempt, [kworker/0:2] masquerade,
+    #    renamed frpc.toml config, and renamed NPS (-server= + -vkey=)
+    lnx_tps = [
+        ("memfd_vshell", "/memfd:a (deleted)", "[kworker/0:2]", "linux_fileless_memfd_or_kworker_masquerade"),
+        ("memfd_bypass", "/memfd:runc_cloned_evil", "/memfd:runc_cloned_evil -d", "linux_fileless_memfd_or_kworker_masquerade"),
+        ("kworker_masq", "/usr/bin/systemd-helper", "[kworker/u16:1]", "linux_fileless_memfd_or_kworker_masquerade"),
+        ("frp_renamed", "/tmp/svc_sync", "/tmp/svc_sync -c /tmp/frpc.toml", "socks_chisel_pivot_tunnel_mesh"),
+        ("nps_renamed", "/dev/shm/worker", "/dev/shm/worker -server=198.51.100.20:8024 -vkey=abc123def", "socks_chisel_pivot_tunnel_mesh"),
+        ("npc_bin", "/usr/local/bin/npc", "/usr/local/bin/npc -config=/tmp/c.conf", "socks_chisel_pivot_tunnel_mesh"),
+    ]
+    for name, proc, cmd, expected_reason in lnx_tps:
+        ev = {
+            "timestamp": base_ts,
+            "surface": "endpoint",
+            "source_host": "app-lnx-01",
+            "actor": "www-data",
+            "event_type": "process_create",
+            "process": proc,
+            "parent_process": "/bin/sh",
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        p = tmp_path / f"{name}.jsonl"
+        p.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        cands = scan_telemetry_file(p)
+        assert any(expected_reason in c.reasons for c in cands), f"Missed {name}: {cands}"
+        assert evaluate_sigma_rule_on_events(lnx_rule, [ev]) == 1, f"Linux Sigma missed {name}"
+
+    # 2. Windows TPs: frpc.exe & renamed NPS flags
+    for name, proc, cmd in [
+        ("win_frpc", r"C:\ProgramData\net\frpc.exe", r"C:\ProgramData\net\frpc.exe -c C:\ProgramData\net\frpc.ini"),
+        ("win_nps", r"C:\Users\Public\sync.exe", r"C:\Users\Public\sync.exe -server=198.51.100.20:8024 -vkey=deadbeef"),
+    ]:
+        ev = {
+            "timestamp": base_ts,
+            "surface": "endpoint",
+            "source_host": "win-web-01",
+            "actor": "iis_apppool",
+            "event_type": "process_create",
+            "process": proc,
+            "parent_process": r"C:\Windows\System32\cmd.exe",
+            "command_line": cmd,
+            "status_code": 0,
+        }
+        p = tmp_path / f"{name}.jsonl"
+        p.write_text(json.dumps(ev) + "\n", encoding="utf-8")
+        cands = scan_telemetry_file(p)
+        assert any("socks_chisel_pivot_tunnel_mesh" in c.reasons for c in cands), f"Missed {name}: {cands}"
+        assert evaluate_sigma_rule_on_events(win_rule, [ev]) == 1, f"Windows Sigma missed {name}"
+
+    # 3. Hard TNs (0 FP in both engine AND Sigma): Docker runc_cloned self-re-exec, ps grep kworker, benign "npc" string
+    benign_events = [
+        {
+            "timestamp": base_ts,
+            "surface": "endpoint",
+            "source_host": "k8s-node-01",
+            "actor": "root",
+            "event_type": "process_create",
+            "process": "/memfd:runc_cloned:/proc/self/exe (deleted)",
+            "parent_process": "/usr/bin/containerd-shim-runc-v2",
+            "command_line": "runc init",
+            "status_code": 0,
+        },
+        {
+            "timestamp": base_ts,
+            "surface": "endpoint",
+            "source_host": "k8s-node-01",
+            "actor": "opsadmin",
+            "event_type": "process_create",
+            "process": "/usr/bin/grep",
+            "parent_process": "/bin/bash",
+            "command_line": "grep -F '[kworker/' /tmp/ps_snapshot.txt",
+            "status_code": 0,
+        },
+        {
+            "timestamp": base_ts,
+            "surface": "endpoint",
+            "source_host": "dev-ml-01",
+            "actor": "dev",
+            "event_type": "process_create",
+            "process": "/usr/bin/python3",
+            "parent_process": "/bin/bash",
+            "command_line": "python3 train_npc_behavior.py --epochs 10",
+            "status_code": 0,
+        },
+    ]
+    p_tn = tmp_path / "memfd_frp_benign_tn.jsonl"
+    p_tn.write_text("\n".join(json.dumps(e) for e in benign_events) + "\n", encoding="utf-8")
+    assert scan_telemetry_file(p_tn) == []
+    assert evaluate_sigma_rule_on_events(lnx_rule, benign_events) == 0
+    assert evaluate_sigma_rule_on_events(win_rule, benign_events) == 0

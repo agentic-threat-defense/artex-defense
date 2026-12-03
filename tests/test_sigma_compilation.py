@@ -149,8 +149,18 @@ def test_compiled_siem_packs_pass_real_wire_schema_and_syntax_linter(tmp_path: P
             f"Invalid Lucene regex: {pat!r}"
         )
 
+    # 0. Header OpSec guard: compiled pack Source headers must never leak local absolute paths (/home/, /Users/)
+    for key, t in by_key.items():
+        hdr_lines = Path(t["exported_file"]).read_text(encoding="utf-8").splitlines()[:3]
+        hdr_blob = "\n".join(hdr_lines)
+        assert "/home/" not in hdr_blob and "/Users/" not in hdr_blob and "C:\\Users\\" not in hdr_blob, (
+            f"{key} leaked local path in header: {hdr_blob!r}"
+        )
+
     cql_text = Path(by_key["crowdstrike_logscale"]["exported_file"]).read_text(encoding="utf-8")
     assert "=//" not in cql_text, "Unescaped leading '/' in LogScale regex emits '//' single-line comment!"
+    assert r"ImageFileName=/^\/memfd:/i" in cql_text, "LogScale stripped ':' from Linux /memfd: ImageFileName!"
+    assert r"\/memfd:runc_cloned:\/proc\/self\/exe" in cql_text, "LogScale stripped ':' from Linux runc_cloned exclusion!"
 
     # 3. SentinelOne S1QL: numeric port list must use exact `In`, and single numeric port must use exact `=`
     s1_text = Path(by_key["sentinelone_s1ql"]["exported_file"]).read_text(encoding="utf-8")

@@ -542,6 +542,12 @@ def compile_sigma_directory(
 
     for spec in targets:
         pipe = resolver.resolve([spec.pipeline]) if spec.pipeline else None
+        if spec.key == "crowdstrike_logscale" and pipe is not None:
+            # Upstream crowdstrike_falcon strips `:` from ImageFileName globally (Windows drive-letter
+            # conversion). Scope that item strictly to product="windows" so Linux `/memfd:` paths keep colons.
+            for item in pipe.items:
+                if item.identifier == "cql_imagefilename_replace_disk_name" and not item.rule_conditions:
+                    item.rule_conditions = [LogsourceCondition(product="windows")]
         extra_factory = _EXTRA_PIPELINES.get(spec.key)
         if extra_factory is not None:
             extra_pipe = extra_factory()
@@ -590,9 +596,20 @@ def compile_sigma_directory(
         exported_file: str | None = None
         if out_root is not None and compiled_rules:
             dest = out_root / f"compiled_{spec.key}.{spec.extension}"
+            # Never leak absolute local workstation paths (/home/<user>/...) into compiled pack headers.
+            source_label = rules_path.as_posix()
+            if rules_path.is_absolute():
+                parts = rules_path.parts
+                if "rules" in parts:
+                    source_label = Path(*parts[parts.index("rules") :]).as_posix()
+                else:
+                    try:
+                        source_label = rules_path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+                    except ValueError:
+                        source_label = rules_path.name
             blocks = [
                 f"{spec.comment_prefix} Auto-compiled by artex-hunt sigma-compile ({spec.label})\n"
-                f"{spec.comment_prefix} Source: {rules_path} ({len(compiled_rules)} rules)\n"
+                f"{spec.comment_prefix} Source: {source_label} ({len(compiled_rules)} rules)\n"
             ]
             for item in compiled_rules:
                 blocks.append(

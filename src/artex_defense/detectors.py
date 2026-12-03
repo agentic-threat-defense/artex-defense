@@ -202,6 +202,7 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "idp_sp_multi_ip_replay": 85,
     "agentic_server_callback_on_probe": 90,
     "k8s_privileged_pod_staging": 90,
+    "linux_fileless_memfd_or_kworker_masquerade": 90,
     "dll_sideload_relocated_binary_with_config": 90,
     "cloud_ec2_role_external_replay": 90,
     "cloud_multi_identity_from_single_ip": 90,
@@ -1044,9 +1045,12 @@ AD_NTLM_RELAY_OR_ENUM_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Multi-tunnel Chisel / Ligolo / FRP / Proxychains SOCKS pivot meshes
+# Multi-tunnel Chisel / Ligolo / FRP / NPS / Proxychains SOCKS pivot meshes
 SOCKS_CHISEL_PIVOT_RE = re.compile(
-    r"(\bchisel(?:\.exe)?\s+(?:client|server)\b|\bligolo[-_ ]?(?:agent|proxy)\b|\bfrpc\b|"
+    r"(\bchisel(?:\.exe)?\s+(?:client|server)\b|\bligolo[-_ ]?(?:agent|proxy)\b|"
+    r"\bfrpc(?:\.exe)?\b|\bfrpc\.(?:toml|ini|ya?ml|json)\b|"
+    r"(?:^|[/\\\s'\"])npc(?:\.exe)?['\"]?\s+[^|;\n]*-(?:server|config)=|"
+    r"(?:-server=\S+[^|;\n]*-vkey=\S+|-vkey=\S+[^|;\n]*-server=\S+)|"
     r"\bproxychains4?\s+-f\s+\S+|\bsocks5?[-_ ]?proxy\b|r:socks\b)",
     re.IGNORECASE,
 )
@@ -1066,6 +1070,18 @@ HIGH_VALUE_M365_SP_RESOURCE_RE = re.compile(
 ON_BOX_STAGING_COMPILER_RE = re.compile(
     r"\b(?:gcc|g\+\+|cc|clang|x86_64-w64-mingw32-gcc)\b[^|;\n]*"
     r"(?:/tmp/|/var/tmp/|/dev/shm/|\\programdata\\|\\users\\public\\)[^|;\n]*\.c(?:pp)?\b",
+    re.IGNORECASE,
+)
+
+# Linux fileless memfd execution (excluding container runtime runc self-re-exec) & fake [kworker/...] masquerading
+# (VShell / SNOWLIGHT post-exploitation & general Linux in-memory implants; MITRE T1620, T1036.004)
+LINUX_MEMFD_EXEC_RE = re.compile(r"^\s*['\"]?/memfd:", re.IGNORECASE)
+LINUX_MEMFD_BENIGN_RUNC_RE = re.compile(
+    r"^\s*['\"]?/memfd:runc_cloned(?::/proc/self/exe)?(?:\s*\(deleted\))?['\"]?(?:\s|$)",
+    re.IGNORECASE,
+)
+LINUX_KWORKER_MASQUERADE_RE = re.compile(
+    r"^\s*['\"]?\[kworker/[a-z0-9:._-]+\](?:['\"]?(?:\s|$))",
     re.IGNORECASE,
 )
 
@@ -2248,7 +2264,16 @@ def _inspect_window_signals(
                 ad_ldap_kerb_targets.add(ev["dest_host"])
             if ev.get("status_code") is not None and ev["status_code"] >= 400:
                 ad_ldap_kerb_failures += 1
-        m_piv = SOCKS_CHISEL_PIVOT_RE.search(searchable)
+        # Post-exploitation process/command/dest blob (excludes http_path/user_agent so doc URLs never FP)
+        post_exploit_blob = " ".join(
+            [
+                ev.get("event_type", ""),
+                ev.get("process", ""),
+                ev.get("command_line", ""),
+                ev.get("dest_host", ""),
+            ]
+        )
+        m_piv = SOCKS_CHISEL_PIVOT_RE.search(post_exploit_blob)
         if m_piv:
             reasons.add("socks_chisel_pivot_tunnel_mesh")
             indicators.add(f"socks_pivot:{m_piv.group(0)[:60]}")
@@ -2261,16 +2286,21 @@ def _inspect_window_signals(
             reasons.add("on_box_compiler_in_staging_path")
             indicators.add(f"staging_compiler:{ev.get('command_line', '')[:70]}")
 
+        # Linux fileless /memfd: execution (excl. anchored runc_cloned) or userland [kworker/...] execve masquerading
+        if ev.get("surface") == "endpoint":
+            ev_proc_str = ev.get("process", "").strip()
+            ev_cmd_str = ev.get("command_line", "").strip()
+            if (
+                (LINUX_MEMFD_EXEC_RE.search(ev_proc_str) and not LINUX_MEMFD_BENIGN_RUNC_RE.search(ev_proc_str))
+                or (LINUX_MEMFD_EXEC_RE.search(ev_cmd_str) and not LINUX_MEMFD_BENIGN_RUNC_RE.search(ev_cmd_str))
+            ):
+                reasons.add("linux_fileless_memfd_or_kworker_masquerade")
+                indicators.add(f"linux_memfd_exec:{(ev_proc_str or ev_cmd_str)[:70]}")
+            elif LINUX_KWORKER_MASQUERADE_RE.search(ev_proc_str) or LINUX_KWORKER_MASQUERADE_RE.search(ev_cmd_str):
+                reasons.add("linux_fileless_memfd_or_kworker_masquerade")
+                indicators.add(f"linux_kworker_masquerade:{(ev_cmd_str or ev_proc_str)[:70]}")
+
         # Post-exploitation AD credential dumping (Kerberoasting/DCSync/Mimikatz) & ARTEX follow-on C2s
-        # Restricted to process/command/dest/event_type (excluding http_path/user_agent so doc URLs never FP)
-        post_exploit_blob = " ".join(
-            [
-                ev.get("event_type", ""),
-                ev.get("process", ""),
-                ev.get("command_line", ""),
-                ev.get("dest_host", ""),
-            ]
-        )
         m_c2 = POST_EXPLOIT_AD_OR_C2_RE.search(post_exploit_blob)
         if m_c2:
             reasons.add("post_exploit_ad_or_followon_c2")
