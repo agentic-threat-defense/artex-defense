@@ -492,12 +492,25 @@ RECON_CMD_RE = re.compile(
 # High-confidence web/appliance daemon parents (any shell spawn is suspicious)
 # Exact / versioned daemon basename matcher (prevents path-substring FPs like /home/passenger/deploy.sh or /srv/puma-docs/build.sh)
 WEB_PARENT_BASE_RE = re.compile(
-    r"^(?:w3wp\.exe|nginx(?:\.exe)?|httpd(?:\.exe)?|apache\d*(?:\.exe)?|php-fpm[\d.]*|tomcat\d*(?:\.exe)?|nitro|restjavad|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger)$",
+    r"^(?:w3wp\.exe|nginx(?:\.exe)?|httpd(?:\.exe)?|apache\d*(?:\.exe)?|php-fpm[\d.]*|php-cgi[\d.]*(?:\.exe)?|tomcat\d*(?:\.exe)?|nitro|restjavad|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger)$",
     re.IGNORECASE,
 )
 
-# Noisy runtime parents (java/node/ruby spawn shells legitimately in CI/builds; require suspicious shell args)
-RUNTIME_WEB_PARENTS: tuple[str, ...] = ("java", "java.exe", "node", "node.exe", "ruby", "ruby.exe")
+# Noisy runtime parents (java/node/bun/deno/php/ruby spawn shells legitimately in CI/builds; require suspicious shell args)
+RUNTIME_WEB_PARENTS: tuple[str, ...] = (
+    "java",
+    "java.exe",
+    "node",
+    "node.exe",
+    "bun",
+    "bun.exe",
+    "deno",
+    "deno.exe",
+    "php",
+    "php.exe",
+    "ruby",
+    "ruby.exe",
+)
 RUBY2SHELL_CHARSET_RE = re.compile(r"charset\s*=\s*\"?(?:iso[-_]?8859[-_]?1|windows[-_]?1252|latin[-_]?1)\b", re.IGNORECASE)
 RUBY2SHELL_EXPANSION_RE = re.compile(r"(?:(?:%df){4,}|ß{4,}|(?:\\xdf){4,}|(?:\\u00df){4,})", re.IGNORECASE)
 SUSPICIOUS_RUNTIME_SHELL_ARG_RE = re.compile(
@@ -720,6 +733,42 @@ CLOUD_IAC_AUTOMATION_UA_RE = re.compile(
     r"(terraform|ansible|cloudcustodian|aws-config|datadog|wiz\.io|orca-security|prisma-cloud)",
     re.IGNORECASE,
 )
+_AWS_USER_ARN_RE = re.compile(
+    r"^arn:aws(?:-cn|-us-gov)?:(?:iam|sts)::\d+:(?:user|federated-user)/(?:.+/)?([^/\s]+)$",
+    re.IGNORECASE,
+)
+_AWS_ASSUMED_ROLE_ARN_RE = re.compile(
+    r"^arn:aws(?:-cn|-us-gov)?:(?:iam|sts)::\d+:assumed-role/([^/\s]+)/([^/\s]+)$",
+    re.IGNORECASE,
+)
+_AWS_ROLE_ARN_RE = re.compile(
+    r"^arn:aws(?:-cn|-us-gov)?:(?:iam|sts)::\d+:role/(?:.+/)?([^/\s]+)$",
+    re.IGNORECASE,
+)
+_AWS_ROOT_ARN_RE = re.compile(r"^arn:aws(?:-cn|-us-gov)?:(?:iam|sts)::\d+:root$", re.IGNORECASE)
+
+
+def _canonical_cloud_identity(actor: str) -> str:
+    """Canonicalize AWS IAM/STS ARNs and bare usernames so `arn:aws:iam::...:user/alice` and `alice` count once."""
+    low = actor.strip().lower()
+    if not low:
+        return ""
+    if _AWS_ROOT_ARN_RE.match(low) or low == "root":
+        return "aws_root"
+    m_user = _AWS_USER_ARN_RE.match(low)
+    if m_user:
+        return f"aws_user:{m_user.group(1)}"
+    m_assumed = _AWS_ASSUMED_ROLE_ARN_RE.match(low)
+    if m_assumed:
+        return f"aws_role:{m_assumed.group(1)}/{m_assumed.group(2)}"
+    m_role = _AWS_ROLE_ARN_RE.match(low)
+    if m_role:
+        return f"aws_role:{m_role.group(1)}"
+    if ":" not in low and "@" not in low and "/" not in low:
+        return f"aws_user:{low}"
+    return low
+
+
 # Identity-backed IaC / CSPM automation actor check (prevents attacker User-Agent: Terraform/1.9 spoofing
 # while refusing broad terms like "service-role" or bare "wiz" that match compromised Lambda roles or "wizard").
 CLOUD_IAC_ACTOR_ROLE_RE = re.compile(
@@ -4401,6 +4450,8 @@ def scan_telemetry_file(
             OR LOWER(actor) LIKE '%wiz%'
             OR LOWER(actor) LIKE '%prisma%'
             OR LOWER(actor) LIKE '%cspm%'
+            OR LOWER(actor) LIKE '%cloudsploit%'
+            OR LOWER(actor) LIKE '%securitymonkey%'
             OR LOWER(actor) LIKE '%@gcp-sa-%'
             OR LOWER(actor) LIKE '%@cloudservices.gserviceaccount.com'
             OR LOWER(actor) LIKE '%-system@%'
@@ -4412,13 +4463,20 @@ def scan_telemetry_file(
     ).fetchall()
 
     for mi_idx, mirow in enumerate(multi_id_rows, start=1):
-        mi_host, mi_cnt, mi_err_cnt, mi_ids, mi_min, mi_max, mi_actors, mi_app = mirow
+        mi_host, mi_cnt, mi_err_cnt, _raw_ids, mi_min, mi_max, mi_actors, mi_app = mirow
         # Require a valid IP address (excludes AWS service principals like cloudformation.amazonaws.com / AWS Internal / GCP "private")
         try:
             ipaddress.ip_address(str(mi_host).strip())
         except ValueError:
             continue
         if _is_allowlisted_scanner_ip(mi_host, authorized_scanner_ips):
+            continue
+        # Canonicalize ARN vs. bare-username aliases (e.g., `arn:aws:iam::123:user/piper` == `piper`)
+        canonical_actors = {
+            cid for tok in str(mi_actors or "").split(",") if (cid := _canonical_cloud_identity(tok))
+        }
+        mi_ids = len(canonical_actors)
+        if mi_ids < 3:
             continue
         mi_span = max(float(mi_max - mi_min), 1.0)
         mi_err_int = int(mi_err_cnt or 0)

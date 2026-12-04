@@ -176,7 +176,7 @@ WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
   AND (
     LOWER(COALESCE(command_line, '')) RLIKE '(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)'
     OR (
-      LOWER(COALESCE(parent_process_name, '')) RLIKE '(nginx|apache2?|httpd|tomcat|w3wp\\.exe|php-fpm|puma|unicorn|passenger|ruby|node|java)$'
+      LOWER(COALESCE(parent_process_name, '')) RLIKE '(nginx|apache2?|httpd|tomcat|w3wp\\.exe|php-fpm[0-9.]*|php-cgi[0-9.]*|puma|unicorn|passenger|ruby|node|bun|deno|php|java)$'
       AND LOWER(COALESCE(process_name, '')) RLIKE '(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh\\.exe)$'
       AND NOT LOWER(COALESCE(command_line, '')) RLIKE '(--version|--help|logrotate|certbot|healthcheck)'
     )
