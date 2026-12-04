@@ -129,8 +129,8 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
   AND (destination.bytes IS NULL OR TO_LONG(destination.bytes) > 0)
 | STATS
     flows = COUNT(*),
-    fwd_mb = ROUND(SUM(COALESCE(TO_LONG(source.bytes), 0)) / 1048576.0, 2),
-    rev_mb = ROUND(SUM(COALESCE(TO_LONG(destination.bytes), 0)) / 1048576.0, 2),
+    fwd_mb = ROUND(SUM(COALESCE(TO_LONG(source.bytes), TO_LONG(0))) / 1048576.0, 2),
+    rev_mb = ROUND(SUM(COALESCE(TO_LONG(destination.bytes), TO_LONG(0))) / 1048576.0, 2),
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
   BY source.ip, destination.ip, destination.port

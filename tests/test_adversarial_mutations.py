@@ -1317,3 +1317,113 @@ def test_live_crowdstrike_enterprise_fp_guards_zscaler_8890_and_gcp_metadata(tmp
     ]
     c_web_ssrf = scan_telemetry_file(_write_jsonl(tmp_path / "evil_web_gcp_ssrf.jsonl", evil_web_ssrf))
     assert c_web_ssrf and "web_ssrf_or_upload_webshell" in c_web_ssrf[0].reasons
+
+
+def test_dual_use_hermes_ua_aws_internal_service_and_esql_strict_coalesce(tmp_path: Path) -> None:
+    """Verify live-production FP fixes:
+    1. Dual-use `hermes-agent/` HTTP UA alone does not fire Lane-1 alerts, while endpoint
+       `hermes-agent` spawning offensive tools still alerts.
+    2. AWS internal service callers (`support.amazonaws.com`) and CSPM (`Cloudsploit`) do not
+       trigger `subsecond_cloud_api_burst`, while real external IP bursts still alert.
+    3. `elastic_durable_aof_esql.esql` avoids strict-typing `COALESCE(TO_LONG(...), 0)` errors.
+    """
+    t = datetime(2026, 12, 4, 15, 0, 0, tzinfo=timezone.utc)
+
+    # 1a. Benign personal AI assistant HTTP GET with `hermes-agent/1.0` UA must produce 0 alerts
+    benign_hermes_http = [
+        {
+            "timestamp": _iso(t),
+            "source_host": "198.51.100.42",
+            "actor": "198.51.100.42",
+            "event_type": "http",
+            "surface": "web_portal",
+            "dest_host": "api.weather.example",
+            "http_method": "GET",
+            "http_path": "/api/v1/forecast?station=KLAX",
+            "user_agent": "hermes-agent/1.0 personal-weather-bot",
+            "status_code": 200,
+        }
+    ]
+    assert scan_telemetry_file(_write_jsonl(tmp_path / "benign_hermes_http.jsonl", benign_hermes_http)) == []
+
+    # 1b. Endpoint `hermes-agent` spawning offensive post-exploit tooling MUST still alert
+    evil_hermes_proc = [
+        {
+            "timestamp": _iso(t),
+            "source_host": "app-srv-09",
+            "actor": "svc-agent",
+            "event_type": "process_create",
+            "surface": "endpoint",
+            "parent_process": "hermes-agent",
+            "process": "python3",
+            "command_line": "python3 secretsdump.py corp.local/admin@10.10.0.5",
+        }
+    ]
+    c_hermes_proc = scan_telemetry_file(_write_jsonl(tmp_path / "evil_hermes_proc.jsonl", evil_hermes_proc))
+    assert c_hermes_proc and "ai_agent_spawns_offensive_tool" in c_hermes_proc[0].reasons
+
+    # 2a. AWS internal service caller (`support.amazonaws.com`) doing 15 API calls in 1s must NOT alert
+    aws_internal_burst = [
+        {
+            "timestamp": _iso(t + timedelta(milliseconds=i * 50)),
+            "source_host": "support.amazonaws.com",
+            "actor": "arn:aws:iam::111122223333:root",
+            "event_type": "cloudtrail",
+            "surface": "cloud_iam",
+            "dest_host": "ec2.amazonaws.com",
+            "action": f"DescribeInstances_{i}",
+            "user_agent": "support.amazonaws.com",
+            "status_code": 200,
+        }
+        for i in range(15)
+    ]
+    assert scan_telemetry_file(_write_jsonl(tmp_path / "aws_internal_burst.jsonl", aws_internal_burst)) == []
+
+    # 2b. Legitimate CSPM role (`Cloudsploit`) doing rapid multi-service enumeration must NOT alert
+    cspm_burst = [
+        {
+            "timestamp": _iso(t + timedelta(milliseconds=i * 50)),
+            "source_host": "203.0.113.50",
+            "actor": "arn:aws:sts::111122223333:assumed-role/Cloudsploit/cloudsploit_scan",
+            "event_type": "cloudtrail",
+            "surface": "cloud_iam",
+            "dest_host": f"{svc}.amazonaws.com",
+            "action": f"List{svc.upper()}",
+            "user_agent": "aws-sdk-js/3.0",
+            "status_code": 200,
+        }
+        for i, svc in enumerate(["ec2", "iam", "s3", "kms", "rds", "lambda", "ec2", "iam", "s3", "kms", "rds", "lambda"])
+    ]
+    c_cspm = scan_telemetry_file(_write_jsonl(tmp_path / "cspm_cloudsploit.jsonl", cspm_burst))
+    assert all(c.alert_tier == "info" for c in c_cspm)
+    assert not any(
+        {"cloud_ec2_userdata_or_ssm_burst", "cloud_stolen_key_multi_service_enum"} & set(c.reasons)
+        for c in c_cspm
+    )
+
+    # 2c. Real external IP doing 12 programmatic AWS API calls in <2s MUST still trigger subsecond_cloud_api_burst
+    evil_cloud_burst = [
+        {
+            "timestamp": _iso(t + timedelta(milliseconds=i * 50)),
+            "source_host": "198.51.100.180",
+            "actor": "arn:aws:iam::111122223333:user/stolen-key",
+            "event_type": "cloudtrail",
+            "surface": "cloud_iam",
+            "dest_host": "ec2.amazonaws.com",
+            "action": "DescribeInstances",
+            "user_agent": "Boto3/1.35.0 Python/3.12",
+            "status_code": 200,
+        }
+        for i in range(12)
+    ]
+    c_cloud = scan_telemetry_file(_write_jsonl(tmp_path / "evil_cloud_burst.jsonl", evil_cloud_burst))
+    assert c_cloud and "cloud_ec2_userdata_or_ssm_burst" in c_cloud[0].reasons
+    assert any(ind.startswith("subsecond_cloud_api_burst:") for ind in c_cloud[0].matched_indicators)
+
+    # 3. ES|QL strict-typing guard: Elastic 9.5.3 rejects COALESCE(TO_LONG(...), 0) as (long, integer)
+    esql_text = (Path(__file__).resolve().parents[1] / "rules" / "queries" / "elastic_durable_aof_esql.esql").read_text(
+        encoding="utf-8"
+    )
+    assert "COALESCE(TO_LONG(" in esql_text
+    assert ", 0)" not in esql_text
+

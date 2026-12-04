@@ -62,7 +62,7 @@ KNOWN_ARTIFACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             r"bloodalchemy|artex\s*mx|agent\s+security\s+workbench|tomicdd/artex|congdonglinux/artex|"
             r"cyberstrikeai|pentagi|hexstrike|cairn|xalgorix|pentestcode|luan1aoagent|nyxstrike|bugtraceai|"
             r"reaper-agent|strix-agent|shannon-agent|"
-            r"hermes-agent|agent-zero|carbonato|exploit_agent|openbullet)\b",
+            r"agent-zero|carbonato|exploit_agent|openbullet)\b",
             re.IGNORECASE,
         ),
     ),
@@ -365,7 +365,8 @@ AGENTIC_USER_AGENTS: tuple[str, ...] = (
     "qwen-code/",
     "kimi-cli/",
     "opencode/",
-    "hermes-agent/",
+    # Note: Dual-use personal AI assistant UAs (e.g. `hermes-agent/`) are excluded from
+    # standalone HTTP UA alerts (kept in endpoint AI_AGENT_PARENT_RE & server-only Telegram C2).
     "redamon-aisurfacerecon/",
     "fuzz faster u fool",
     "artexprobe",
@@ -411,7 +412,8 @@ EXPLICIT_FRAMEWORK_UAS: tuple[str, ...] = (
     "qwen-code/",
     "kimi-cli/",
     "opencode/",
-    "hermes-agent/",
+    # Note: Dual-use personal AI assistant UAs (e.g. `hermes-agent/`) are excluded from
+    # standalone HTTP UA alerts (kept in endpoint AI_AGENT_PARENT_RE & server-only Telegram C2).
     "redamon-aisurfacerecon/",
 )
 
@@ -722,6 +724,7 @@ CLOUD_IAC_AUTOMATION_UA_RE = re.compile(
 # while refusing broad terms like "service-role" or bare "wiz" that match compromised Lambda roles or "wizard").
 CLOUD_IAC_ACTOR_ROLE_RE = re.compile(
     r"(?:^|[:/_-])(?:terraform(?:[-_][a-z0-9]+)?|ansible(?:[-_][a-z0-9]+)?|cloudcustodian|aws-config|"
+    r"cloudsploit(?:[-_][a-z0-9]+)?|securitymonkey|"
     r"datadog[-_](?:cspm|integration|scanner)|wiz[-_](?:scanner|sensor|cspm|role)|"
     r"orca[-_](?:scanner|security)|prisma[-_]cloud)(?:$|[:/_@-])",
     re.IGNORECASE,
@@ -2812,14 +2815,18 @@ def _inspect_window_signals(
             and (
                 cloud_userdata_hits >= 3
                 or (cloud_ssm_decrypt_hits >= 3 and span_seconds <= 30.0)
-                or (cloud_programmatic_api_count >= 10 and span_seconds <= 2.0)
+                or (
+                    cloud_programmatic_api_count >= 10
+                    and span_seconds <= 2.0
+                    and _is_valid_ip_address(source_host)
+                )
             )
         )
     ):
         reasons.add("cloud_ec2_userdata_or_ssm_burst")
         if cloud_userdata_hits >= 3:
             indicators.add(f"ec2_userdata_burst:{cloud_userdata_hits}")
-        if cloud_programmatic_api_count >= 10 and span_seconds <= 2.0:
+        if cloud_programmatic_api_count >= 10 and span_seconds <= 2.0 and _is_valid_ip_address(source_host):
             indicators.add(f"subsecond_cloud_api_burst:{cloud_programmatic_api_count}_in_{span_seconds:.2f}s")
     if cloud_ec2_role_external_sensitive:
         reasons.add("cloud_ec2_role_external_replay")
