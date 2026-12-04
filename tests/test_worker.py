@@ -36,7 +36,45 @@ def test_triage_window_parses_structured_json(monkeypatch: pytest.MonkeyPatch) -
     verdict = worker.triage_window(edge)
     assert verdict.severity == "critical"
     assert verdict.likelihood_agentic == "high_confidence"
+    assert verdict.actor_classification == "unknown"  # backward-compatible default
     assert "T1518.001" in verdict.mitre_techniques
+
+
+def test_triage_window_prompt_enforces_four_way_scanner_vs_agent_calibration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Stage-2 triage prompt explicitly distinguishes commodity exploit sweepers from reasoning agents."""
+    candidates = scan_telemetry_file(FIXTURE)
+    edge = next(c for c in candidates if c.source_host == "edge-portal-01")
+    captured: list[str] = []
+
+    def fake_chat(prompt: str, **kwargs: object) -> str:
+        captured.append(prompt)
+        return json.dumps(
+            {
+                "window_id": edge.window_id,
+                "severity": "medium",
+                "likelihood_agentic": "unlikely",
+                "actor_classification": "commodity_scanner",
+                "summary": "Static /.env and CVE wordlist sweep with 99% 404s and no response-driven adaptation.",
+                "mitre_techniques": ["T1595.002 - Active Scanning: Vulnerability Scanning"],
+                "key_evidence": ["High-velocity 404 wordlist burst"],
+                "false_positive_considerations": ["External internet background scanner"],
+                "recommended_next_queries": ["Check for any 200 OK responses from source IP"],
+            }
+        )
+
+    worker = GemmaWorker(base_url="http://127.0.0.1:11434", model="gemma4-hunter")
+    monkeypatch.setattr(worker, "_chat", fake_chat)
+
+    verdict = worker.triage_window(edge)
+    assert verdict.actor_classification == "commodity_scanner"
+    assert verdict.likelihood_agentic == "unlikely"
+    assert len(captured) == 1
+    sent_prompt = captured[0]
+    for bucket in ("benign_or_admin", "commodity_scanner", "adaptive_or_agentic", "post_exploit_or_c2"):
+        assert bucket in sent_prompt
+    assert "Do NOT rate a static wordlist or mass-CVE scanner" in sent_prompt
 
 
 def test_extract_intel_parses_structured_json(monkeypatch: pytest.MonkeyPatch) -> None:

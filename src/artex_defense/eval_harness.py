@@ -370,6 +370,7 @@ def run_evaluation(
                 gemma_verdict = {
                     "severity": verdict.severity,
                     "likelihood_agentic": verdict.likelihood_agentic,
+                    "actor_classification": verdict.actor_classification,
                     "mitre_count": len(verdict.mitre_techniques),
                 }
 

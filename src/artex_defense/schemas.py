@@ -97,6 +97,13 @@ class TriageVerdict(BaseModel):
     window_id: str
     severity: Literal["info", "low", "medium", "high", "critical"]
     likelihood_agentic: Literal["unlikely", "possible", "likely", "high_confidence"]
+    actor_classification: Literal[
+        "benign_or_admin",
+        "commodity_scanner",
+        "adaptive_or_agentic",
+        "post_exploit_or_c2",
+        "unknown",
+    ] = "unknown"
     summary: str
     mitre_techniques: list[str] = Field(default_factory=list)
     key_evidence: list[str] = Field(default_factory=list)

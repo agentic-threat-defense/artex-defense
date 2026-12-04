@@ -236,7 +236,9 @@ def evaluate(
         extra = ", ".join(s["observed_reasons"]) or "none"
         if s["gemma4_verdict"]:
             gv = s["gemma4_verdict"]
-            extra += f" | Gemma4: {gv['severity']}/{gv['likelihood_agentic']} ({gv['mitre_count']} ATT&CK)"
+            ac = gv.get("actor_classification", "")
+            ac_part = f"/{ac}" if ac and ac != "unknown" else ""
+            extra += f" | Gemma4: {gv['severity']}/{gv['likelihood_agentic']}{ac_part} ({gv['mitre_count']} ATT&CK)"
         table.add_row(
             s["dataset"],
             tier_labels.get(s.get("tier", ""), s.get("tier", "")),
