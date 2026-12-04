@@ -278,14 +278,48 @@ SELF_HOSTED_LLM_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 
-WEBHOOK_EXFIL_DOMAINS: tuple[str, ...] = (
-    "webhook.site",
+OAST_ALWAYS_ALERT_DOMAINS: tuple[str, ...] = (
     "oast.live",
     "oast.fun",
     "oast.me",
     "interact.sh",
     "dnslog.cn",
+)
+DEV_WEBHOOK_DEBUG_DOMAINS: tuple[str, ...] = (
+    "webhook.site",
     "requestbin",
+)
+WEBHOOK_EXFIL_DOMAINS: tuple[str, ...] = OAST_ALWAYS_ALERT_DOMAINS + DEV_WEBHOOK_DEBUG_DOMAINS
+
+INTERACTIVE_DEV_BROWSER_PROC_RE = re.compile(
+    r"^(?:chrome|msedge|firefox|brave|safari|opera|vivaldi|arc|postman|insomnia|code|code-insiders)(?:\.exe)?$",
+    re.IGNORECASE,
+)
+HEADLESS_BROWSER_FLAG_RE = re.compile(
+    r"(?:--headless|--dump-dom|--remote-debugging-(?:port|pipe))",
+    re.IGNORECASE,
+)
+
+# Expected recon/probing reasons suppressed for operator-allowlisted scanner IPs/CIDRs (`--scanner-ip`).
+# High-severity exploitation, C2, webshell, SSRF, and canary-tripwire reasons are NEVER suppressed so a
+# compromised scanner appliance still alerts immediately.
+AUTHORIZED_SCANNER_SUPPRESSED_REASONS: frozenset[str] = frozenset(
+    {
+        "spec_driven_api_targeting",
+        "unit42_agentic_canary_probe",
+        "web_error_handling_calibration",
+        "graphql_or_ai_mcp_discovery_probe",
+        "ai_mcp_live_surface_engagement",
+        "edge_appliance_path_probe",
+        "ua_diversity_on_errors",
+        "agentic_user_agent_burst",
+        "ja4_client_stack_whiplash",
+        "ja4_proxy_collapse_multi_ua",
+        "malformed_llm_browser_ua_cluster",
+        "think_act_bimodal_cadence",
+        "multi_worker_redundant_recon",
+        "browser_ua_stack_impersonation",
+    }
 )
 
 # Server-only C2/exfil bot APIs (e.g. Hermes Agent Telegram C2 — suppressed on user workstations)
@@ -2342,10 +2376,22 @@ def _inspect_window_signals(
                 reasons.add("llm_api_egress")
                 indicators.add(f"self_hosted_llm_path:{ev_path[:80]}")
 
-        for domain in WEBHOOK_EXFIL_DOMAINS:
+        ev_proc_base = ev.get("process", "").strip().rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        is_interactive_dev_browser = (
+            is_workstation
+            and bool(ev_proc_base)
+            and bool(INTERACTIVE_DEV_BROWSER_PROC_RE.fullmatch(ev_proc_base))
+            and not HEADLESS_BROWSER_FLAG_RE.search(cmd_lower)
+        )
+        for domain in OAST_ALWAYS_ALERT_DOMAINS:
             if domain in dest_lower or domain in cmd_lower or domain in path_lower:
                 reasons.add("webhook_exfil_egress")
                 indicators.add(f"webhook_domain:{domain}")
+        if not is_interactive_dev_browser:
+            for domain in DEV_WEBHOOK_DEBUG_DOMAINS:
+                if domain in dest_lower or domain in cmd_lower or domain in path_lower:
+                    reasons.add("webhook_exfil_egress")
+                    indicators.add(f"webhook_domain:{domain}")
 
         if not is_workstation:
             for domain in SERVER_ONLY_BOT_C2_DOMAINS:
@@ -3286,6 +3332,9 @@ def scan_telemetry_file(
                 if ev.get("status_code") is not None and int(ev["status_code"]) >= 400
             )
             cad_err_ratio = round((cad_errors / cad_count) if cad_count else 0.0, 3)
+
+        if is_auth_scanner:
+            reasons = [r for r in reasons if r not in AUTHORIZED_SCANNER_SUPPRESSED_REASONS]
 
         if cad_count >= burst_event_threshold and not is_auth_scanner and (cad_targets >= 2 or reasons):
             if cad_mean is not None and cad_mean <= 3.0:
