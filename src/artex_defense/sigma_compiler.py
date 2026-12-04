@@ -50,6 +50,16 @@ def _lowercase_sigma_string(val: SigmaString) -> SigmaString:
     return out
 
 
+def _escape_lucene_char_class(match: re.Match[str]) -> str:
+    """Escape trailing `-` and Lucene intersection `&` inside `[...]` for Lucene 10.x RegExp compatibility."""
+    inner = match.group(1)
+    # Escape unescaped `&` (Lucene RegExp intersection operator)
+    inner = re.sub(r"(?<!\\)&", r"\\&", inner)
+    # Escape unescaped trailing `-` before `]` (Lucene 10.x rejects `[a-zA-Z0-9_-]` as invalid range `_`..`]`)
+    inner = re.sub(r"(?<!\\)-$", r"\\-", inner)
+    return f"[{inner}]"
+
+
 def _to_lucene_regex(pattern: str) -> str:
     """Translate PCRE/Sigma regex syntax into Apache Lucene RegExp DFA syntax (full-string match, no `(?:...)` or `^`/`$`)."""
     out = pattern.replace("(?:", "(")
@@ -57,8 +67,10 @@ def _to_lucene_regex(pattern: str) -> str:
     # (Apache Lucene RegExp forbids empty alternation branches `(|...)`; use postfix `?` instead.)
     out = re.sub(r"\(\^\|(\[[^\]]+\])\)", r"(.*\1)?", out)
     out = re.sub(r"\((\[[^\]]+\])\|\$\)", r"(\1.*)?", out)
+    # Escape Lucene 10.x reserved characters inside character classes (`&` and trailing `-`)
+    out = re.sub(r"\[((?:[^\]\\]|\\.)+)\]", _escape_lucene_char_class, out)
     # Handle plain leading ^ / trailing $ anchors (Lucene always anchors full-string)
-    anchored_start = out.startswith("^") or bool(re.match(r"^\(\.\*\[[^\]]+\]\)\?", out))
+    anchored_start = out.startswith("^") or bool(re.match(r"^\(\.\*\[(?:[^\]\\]|\\.)+\]\)\?", out))
     if out.startswith("^"):
         out = out[1:]
     anchored_end = out.endswith("$") or out.endswith(".*)?")
@@ -173,24 +185,42 @@ class HardenedKustoBackend(KustoBackend):
 
 
 _ESQL_LIKE_LITERAL_RE = re.compile(r'(\blike\s+")((?:[^"\\]|\\.)*)"')
-_ESQL_BAD_WILDCARD_ESCAPE_RE = re.compile(r'(?<!\\)\\([?*])')
 
 
-def _fix_esql_like_escapes(expr: str | DeferredQueryExpression) -> str | DeferredQueryExpression:
-    """Double-escape LIKE wildcard escapes (`\\?`, `\\*`) inside standard ES|QL double-quoted strings."""
-    if not isinstance(expr, str) or ' like "' not in expr:
+def _fix_esql_like_escapes(expr: str) -> str:
+    r"""Fix ES|QL LIKE double-quoted string escaping for Elastic 8.x/9.x:
+    - Literal backslash (`\\` from pySigma) -> `\\\\` (ES|QL string unescapes to `\\` -> LIKE literal `\`).
+    - Literal wildcard (`\?`, `\*` from pySigma) -> `\\?`, `\\*` (ES|QL string unescapes to `\?`, `\*`).
+    Must be applied exactly once per finalized query.
+    """
+    if ' like "' not in expr:
         return expr
 
     def _repl(match: re.Match[str]) -> str:
         prefix, body = match.group(1), match.group(2)
-        fixed = _ESQL_BAD_WILDCARD_ESCAPE_RE.sub(lambda m: "\\\\" + m.group(1), body)
-        return f'{prefix}{fixed}"'
+        out: list[str] = []
+        i = 0
+        n = len(body)
+        while i < n:
+            if body[i] == "\\" and i + 1 < n:
+                nxt = body[i + 1]
+                if nxt == "\\":
+                    out.append("\\\\\\\\")
+                elif nxt in ("?", "*"):
+                    out.append("\\\\" + nxt)
+                else:
+                    out.append("\\" + nxt)
+                i += 2
+            else:
+                out.append(body[i])
+                i += 1
+        return f'{prefix}{"".join(out)}"'
 
     return _ESQL_LIKE_LITERAL_RE.sub(_repl, expr)
 
 
 class HardenedESQLBackend(ESQLBackend):
-    """ESQLBackend fixed for lowercase `*.caseless` literals, string-typed ECS `keyword` fields, Lucene-valid `rlike`, and ES|QL `LIKE` escapes."""
+    """ESQLBackend fixed for lowercase `*.caseless` literals, string-typed ECS `keyword` fields, Lucene 10.x `rlike`, and ES|QL `LIKE` escapes."""
 
     def convert_value_re(
         self, r: SigmaRegularExpression, state: ConversionState
@@ -206,7 +236,7 @@ class HardenedESQLBackend(ESQLBackend):
                 field=cond.field,
                 value=_lowercase_sigma_string(cond.value),
             )
-        return _fix_esql_like_escapes(super().convert_condition_field_eq_val_str(cond, state))
+        return super().convert_condition_field_eq_val_str(cond, state)
 
     def convert_condition_field_eq_val_num(
         self, cond: ConditionFieldEqualsValueExpression, state: ConversionState
@@ -246,7 +276,11 @@ class HardenedESQLBackend(ESQLBackend):
                     for arg in cond.args
                 ]
                 cond = type(cond)(str_args)
-        return _fix_esql_like_escapes(super().convert_condition_as_in_expression(cond, state))
+        return super().convert_condition_as_in_expression(cond, state)
+
+    def finalize_query_default(self, rule: Any, query: Any, index: int, state: ConversionState) -> Any:
+        finalized = super().finalize_query_default(rule, query, index, state)
+        return _fix_esql_like_escapes(finalized) if isinstance(finalized, str) else finalized
 
 
 class HardenedSentinelOneBackend(SentinelOneBackend):

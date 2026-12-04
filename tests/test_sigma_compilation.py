@@ -129,18 +129,27 @@ def test_compiled_siem_packs_pass_real_wire_schema_and_syntax_linter(tmp_path: P
     for match in re.finditer(r"\b[\w.]+\.caseless\s+in\s*\(([^)]+)\)", esql_text):
         lit_list = match.group(1)
         assert lit_list == lit_list.lower(), f"ES|QL .caseless in(...) contains uppercase chars: {lit_list!r}"
-    # Lucene/ES|QL RLIKE uses Apache Lucene DFA (no PCRE `(?:`, `^`, `$` anchors, or empty `(|` alternation)
+    # Lucene 10.x / ES|QL RLIKE uses Apache Lucene DFA (no PCRE `(?:`, `^`, `$`, empty `(|`, or unescaped `-]` / `&` in `[...]`)
     for match in re.finditer(r'\brlike\s+"([^"]+)"', esql_text):
         pat = match.group(1)
         assert "(?:" not in pat and "^" not in pat and "$" not in pat and "(|" not in pat, (
             f"Invalid Lucene ES|QL rlike regex: {pat!r}"
         )
-    # Standard ES|QL `"..."` literals reject bare single-backslash `\?`; LIKE wildcard escapes must be `"\\?"`
+        for cls_m in re.finditer(r"\[((?:[^\]\\]|\\.)+)\]", pat):
+            inner = cls_m.group(1)
+            assert not re.search(r"(?<!\\)-$", inner), f"Unescaped trailing '-' in Lucene 10.x rlike class: {pat!r}"
+            assert not re.search(r"(?<!\\)&", inner), f"Unescaped '&' in Lucene 10.x rlike class: {pat!r}"
+    # Standard ES|QL `"..."` LIKE literals: literal `?`/`*` need `\\?`/`\\*`, and literal `\` needs `\\\\` (Elastic 9.5.3)
     for match in re.finditer(r'\blike\s+"((?:[^"\\]|\\.)*)"', esql_text):
         lit = match.group(1)
         assert not re.search(r'(?<!\\)\\[?*]', lit), f"Invalid single-backslash ES|QL LIKE escape in: {lit!r}"
+        # After stripping valid `\\\\` (literal `\`), `\\?`, `\\*`, and `\"`, no bare `\\` may remain in LIKE
+        stripped = lit.replace(r"\\\\", "").replace(r"\\?", "").replace(r"\\*", "").replace(r"\"", "")
+        assert "\\" not in stripped, f"Unescaped literal backslash in ES|QL LIKE (fails Elastic 9.x): {lit!r}"
     assert r'url.original like "*/function/workspace\\?*"' in esql_text
     assert r'url.original like "*\\?artex=*"' in esql_text
+    assert r'process.command_line like "*\\\\ProgramData\\\\artx5v\\\\*"' in esql_text
+    assert r'process.command_line like "*\\\\Responder\\\\Responder.py*"' in esql_text
 
     lucene_text = Path(by_key["lucene_ecs"]["exported_file"]).read_text(encoding="utf-8")
     for match in re.finditer(r":/((?:[^/\\]|\\.)+)/", lucene_text):
