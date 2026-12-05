@@ -147,6 +147,14 @@ def test_zeek_script_decouples_c2_relays_and_bounds_notice_identifiers() -> None
     assert "Agentic_ControlPlane_Or_Canary_URI" in text
     assert "workspace" in text, "Zeek controlplane_uri_pattern must cover /function/workspace"
     assert "commercial_llm_api_suffixes in query" in text, "DNS commercial LLM check covers TLS 1.3 ECH"
+    assert "Go_MITM_Header_Reserialization" in text, "Zeek script must detect Go net/http MITM header re-serialization"
+    assert "trusted_go_reverse_proxies" in text, "Zeek Go MITM header check must expose trusted_go_reverse_proxies allowlist"
+    assert "event http_all_headers(" in text, "Zeek Go MITM check must inspect full ordered http_all_headers list"
+    assert '$identifier=fmt("%s|go_mitm_pyreq"' in text and '$identifier=fmt("%s|go_mitm_browser"' in text
+
+    suri = (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8")
+    assert "sid:9100028;" in suri, "Suricata pack must include sid:9100028 python-requests Go MITM header inversion rule"
+    assert 'content:"Accept: */*|0d 0a|Accept-Encoding: gzip, deflate";' in suri
 
 
 def _tier1_query_code(text: str) -> str:

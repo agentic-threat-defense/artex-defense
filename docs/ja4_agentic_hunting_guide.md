@@ -181,6 +181,20 @@ Look for exposed ARTEX / ScopeWeaver management panels and bespoke TLS relays wi
 - Filter `ja4x_a == ja4x_b` (self-signed certificate structure) and exclude your top 25 public CAs (`Let's Encrypt`, `DigiCert`, `Google Trust Services`, `Sectigo`).
 - Group by `(ja4x_c, ja4s, dest_port)` across `8787`, `8788`, `8790`, `8890`, `8443` — see full SQL templates in [docs/production_adaptation_pack.md](production_adaptation_pack.md).
 
+### 4.5 HTTP-Layer Twin: Go `net/http` MITM Recorder Header Re-Serialization
+
+When ARTEX routes non-Go tools (`python-requests`, Playwright `HeadlessChrome`, Chrome, Firefox) through its internal **Go `net/http` MITM traffic recorder**, Go's `Request.write()` and `Header.WriteSubset()` rewrite the wire HTTP/1.1 header sequence:
+
+1. `Host:` is always emitted **1st**, `User-Agent:` **2nd**, followed optionally by `Connection: close` and/or `Content-Length` / `Transfer-Encoding`.
+2. **Every remaining header is sorted strictly in ASCII lexicographical order** by canonicalized header key.
+
+That creates two high-signal, client-agnostic wire anomalies that real native clients never emit:
+- **`python-requests` header inversion:** Native `python-requests` (`urllib3`) **always** sends `Accept-Encoding` *before* `Accept: */*`. Go's alphabetical sort flips them to `Accept: */*\r\nAccept-Encoding: gzip, deflate...` — detected natively by **Suricata `sid:9100028`** ([rules/network/artex_edge_and_harness.rules](../rules/network/artex_edge_and_harness.rules)) and **Zeek `ArtexDefense::Go_MITM_Header_Reserialization`** ([rules/network/artex_agentic_cadence.zeek](../rules/network/artex_agentic_cadence.zeek)).
+- **Browser / Playwright alphabetical re-serialization:** Native Chrome/Playwright puts `Connection`/`sec-ch-ua` before `User-Agent` and `Sec-Fetch-*` before `Accept-Encoding`; native Firefox puts `Accept-Language` before `Accept-Encoding`. Zeek's `http_all_headers` handler detects `Host` → `User-Agent` followed by `>=3` strictly Go-sorted headers including browser headers (`Accept-Language`, `Sec-Fetch-*`, `Sec-Ch-Ua`, `Upgrade-Insecure-Requests`), catching Playwright routed through Go MITM proxies even when TLS `JA4` is unavailable or bypassed.
+
+> [!NOTE]
+> **Reverse-Proxy Deployment Caveat:** Legitimate Go-based reverse/forward proxies (e.g., **Caddy**, **Traefik**, Go `httputil.ReverseProxy`) also re-serialize HTTP headers alphabetically. Deploy `sid:9100028` and `Go_MITM_Header_Reserialization` at the **outer internet edge** (in front of internal Go reverse proxies) and add any trusted Go proxy IPs to `ArtexDefense::trusted_go_reverse_proxies` in Zeek.
+
 ---
 
 ## 5. Summary: What JA4+ Can and Cannot Do
@@ -189,5 +203,5 @@ Look for exposed ARTEX / ScopeWeaver management panels and bespoke TLS relays wi
 | :--- | :--- |
 | Can static `JA4` catch an unproxied ARTEX scan by itself? | **No** — too many benign Go/OpenSSL/curl hits, and hashes drift across Go 1.22 -> 1.23 and OpenSSL 3.0 -> 3.6. |
 | Can `JA4` + `JA4H` catch a stealth agent spoofing Chrome even at slow cadence? | **Yes** — `browser_ua_stack_impersonation` is time-independent and survives L7 proxies via `JA4H`. |
-| Can `JA4` catch ARTEX with its Go recording proxy enabled? | **Yes, if you look for the inverse** — `1` constant `JA4` carrying `>=3` distinct client UA families during 4xx probing (`ja4_proxy_collapse_multi_ua`). |
-| What if the attacker uses real Chromium/Playwright or `uTLS`? | **JA4+ goes blind** — pair JA4+ with encrypted causal `TLS_IN -> Action -> TLS_OUT` loop detection (`causal_tls_action_loop`), host `auditd`/EDR, and deterministic honey-route/honey-token deception canaries. |
+| Can `JA4` / HTTP header order catch ARTEX with its Go recording proxy enabled? | **Yes** — via `ja4_proxy_collapse_multi_ua` (`1` constant `JA4` carrying `>=3` distinct client UA families during 4xx probing) **and** Go `net/http` alphabetical header re-serialization (`ArtexDefense::Go_MITM_Header_Reserialization` / Suricata `sid:9100028`). |
+| What if the attacker uses real Chromium/Playwright or `uTLS` directly? | **JA4+ goes blind** — pair JA4+ with encrypted causal `TLS_IN -> Action -> TLS_OUT` loop detection (`causal_tls_action_loop`), host `auditd`/EDR, and deterministic honey-route/honey-token deception canaries. |

@@ -81,3 +81,9 @@ alert http any any -> any any (msg:"ARTEX-DEFENSE Exposed ARTEX Control Plane He
 # 18. Adjacent High-Confidence AOF Exact Console HTML Titles: AIDA, BugTraceAI, Decepticon, Mergen MCP, NyxStrike, open-kritt (Athar-HQ/Athar PR #86 / Marco Pedrinazzi, DRL 1.1)
 # Medium-confidence rules (cyber-harness, RedCell) are intentionally omitted from alerting SIDs and documented as passive TI hunt pivots only.
 alert http any any -> any any (msg:"ARTEX-DEFENSE Exposed Adjacent AOF Dashboard HTML Title (AIDA/BugTraceAI/Decepticon/Mergen/NyxStrike/open-kritt)"; flow:from_server,established; http.response_body; content:"<title"; nocase; pcre:"/<title>(?:AIDA - AI-Driven Security Assessment|BugTraceAI|Decepticon \xe2\x80\x94 Autonomous Red Team Platform|MERGEN \xe2\x80\x94 Arsenal|NyxStrike|open\xc2\xb7kritt)<\/title>/"; classtype:policy-violation; sid:9100027; rev:1;)
+
+# 19. Go net/http MITM Recorder Re-Serialization of python-requests (Inverted Accept: */* BEFORE Accept-Encoding)
+# Native python-requests (urllib3) always emits Accept-Encoding BEFORE Accept: */*; Go's net/http Header.WriteSubset
+# (used by ARTEX's go-mitm recorder) sorts headers alphabetically, flipping Accept: */* immediately before Accept-Encoding.
+# Deployment note: Deploy at the outer internet edge (in front of internal Go reverse proxies like Caddy/Traefik).
+alert http any any -> $HOME_NET any (msg:"ARTEX-DEFENSE python-requests Re-Serialized by Go net/http MITM Proxy (Inverted Accept/Accept-Encoding Header Order)"; flow:to_server,established; http.user_agent; content:"python-requests/"; startswith; http.header; content:"Accept: */*|0d 0a|Accept-Encoding: gzip, deflate"; threshold:type limit, track by_src, count 1, seconds 60; classtype:attempted-recon; sid:9100028; rev:1;)

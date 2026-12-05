@@ -6,6 +6,7 @@
 #   - Webhook/OAST exfiltration & IMDS wildcard-DNS evasion (TLS SNI & DNS)
 #   - ARTEX/BLOODALCHEMY control-plane & canary HTTP URIs (bounded suppression key)
 #   - ARTEX/Norma/self-proclaimed-authorized User-Agents (HTTP/1.x + HTTP/2, bounded suppression key)
+#   - Go net/http MITM recorder re-serialization of non-Go clients (python-requests / Chrome / Playwright / Firefox)
 #   - HTTP 4xx rapid error bursts across distinct non-asset URIs
 #   - External TCP connections to default ARTEX console ports (8787/8788/8790/8890/18899; Zscaler 8890 tunable)
 # ============================================================================
@@ -28,7 +29,8 @@ export {
         Webhook_Exfil_Traffic,
         Agentic_Harness_UserAgent,
         Agentic_HTTP_Error_Burst,
-        Agentic_ControlPlane_Or_Canary_URI
+        Agentic_ControlPlane_Or_Canary_URI,
+        Go_MITM_Header_Reserialization
     };
 
     # Optional CyberStrikeAI ports (5001/tcp, 5002/tcp, 5003/tcp, 8082/tcp) can be appended via redef after baselining dev/proxy apps
@@ -66,6 +68,8 @@ export {
     const zscaler_zen_subnets: set[subnet] = {} &redef;
     # Separate allowlist for authorized web/vuln scanners exempt from HTTP 4xx burst notices
     const http_error_ignore_sources: set[subnet] = {} &redef;
+    # Populate with internal Go reverse/forward proxies (Caddy, Traefik, Go httputil) that legitimately re-serialize headers
+    const trusted_go_reverse_proxies: set[subnet] = {} &redef;
     # Ignore purely internal RFC1918/Site::local_nets traffic on ports 8787-8890/18899 (e.g., internal RStudio Server)
     const ignore_internal_default_ports: bool = T &redef;
     const error_burst_threshold: double = 20.0 &redef;
@@ -223,6 +227,103 @@ event http_header(c: connection, is_orig: bool, name: string, value: string)
                 $conn=c,
                 $msg=fmt("Suspicious agentic/harness User-Agent from %s: %s", c$id$orig_h, value),
                 $identifier=fmt("%s|agentic_ua", c$id$orig_h),
+                $suppress_for=15mins]);
+        }
+    }
+
+# Detect Go net/http MITM recorder re-serialization (e.g., ARTEX go-mitm recorder) of non-Go HTTP clients.
+# Go's net/http Request.write() emits:
+#   1) Host, 2) User-Agent, 3) optional Connection: close and/or Content-Length/Transfer-Encoding,
+#   4) all remaining headers strictly sorted lexicographically via Header.WriteSubset().
+# Native python-requests always puts Accept-Encoding BEFORE Accept: */*; native Chrome/Playwright/Firefox
+# never emit Host -> User-Agent -> strictly alphabetical headers (e.g., Accept < Accept-Encoding < Accept-Language < Sec-*).
+event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
+    {
+    if ( ! is_orig )
+        return;
+    if ( c$id$orig_h in trusted_go_reverse_proxies )
+        return;
+    local n = |hlist|;
+    if ( n < 4 )
+        return;
+    if ( 1 !in hlist || 2 !in hlist )
+        return;
+    # Go net/http puts Host first and User-Agent second
+    if ( hlist[1]$name != "HOST" || hlist[2]$name != "USER-AGENT" )
+        return;
+
+    local ua = hlist[2]$value;
+    local is_py_req = /^python-requests\//i in ua;
+    local is_browser = /(Chrome\/|HeadlessChrome\/|Firefox\/|Edg\/)/i in ua;
+    if ( ! is_py_req && ! is_browser )
+        return;
+
+    # Skip Go's fixed-position Connection: close (pos 3) and Content-Length / Transfer-Encoding (pos 3 or 4)
+    local idx: count = 3;
+    if ( idx <= n && idx in hlist && hlist[idx]$name == "CONNECTION" && to_lower(hlist[idx]$value) == "close" )
+        ++idx;
+    if ( idx <= n && idx in hlist && (hlist[idx]$name == "CONTENT-LENGTH" || hlist[idx]$name == "TRANSFER-ENCODING") )
+        ++idx;
+
+    local prev_key = "";
+    local rem_count: count = 0;
+    local accept_pos: count = 0;
+    local accept_enc_pos: count = 0;
+    local accept_val = "";
+    local accept_enc_val = "";
+    local has_browser_hdr = F;
+
+    while ( idx <= n )
+        {
+        if ( idx !in hlist )
+            {
+            ++idx;
+            next;
+            }
+        local key = hlist[idx]$original_name;
+        local uname = hlist[idx]$name;
+        local val = hlist[idx]$value;
+        if ( |prev_key| > 0 && key < prev_key )
+            return;
+        prev_key = key;
+        ++rem_count;
+
+        if ( uname == "ACCEPT" && accept_pos == 0 )
+            {
+            accept_pos = idx;
+            accept_val = val;
+            }
+        else if ( uname == "ACCEPT-ENCODING" && accept_enc_pos == 0 )
+            {
+            accept_enc_pos = idx;
+            accept_enc_val = val;
+            }
+        else if ( uname == "ACCEPT-LANGUAGE" || uname == "UPGRADE-INSECURE-REQUESTS" || /^SEC-(FETCH|CH-UA)/ in uname )
+            {
+            has_browser_hdr = T;
+            }
+        ++idx;
+        }
+
+    # Case A: python-requests flipped by Go WriteSubset (Accept: */* BEFORE Accept-Encoding: gzip, deflate...)
+    if ( is_py_req && accept_pos > 0 && accept_enc_pos > accept_pos &&
+         /\*\/\*/ in accept_val && /gzip/i in accept_enc_val )
+        {
+        NOTICE([$note=Go_MITM_Header_Reserialization,
+                $conn=c,
+                $msg=fmt("python-requests HTTP headers re-serialized in Go net/http alphabetical order from %s (possible ARTEX go-mitm recorder): %s", c$id$orig_h, ua),
+                $identifier=fmt("%s|go_mitm_pyreq", c$id$orig_h),
+                $suppress_for=15mins]);
+        return;
+        }
+
+    # Case B: Browser / Playwright UA with Host #1, User-Agent #2, and >=3 strictly Go-sorted remaining headers
+    if ( is_browser && rem_count >= 3 && accept_enc_pos > 0 && has_browser_hdr )
+        {
+        NOTICE([$note=Go_MITM_Header_Reserialization,
+                $conn=c,
+                $msg=fmt("Browser/Playwright HTTP headers re-serialized in Go net/http alphabetical order from %s (possible ARTEX go-mitm recorder): %s", c$id$orig_h, ua),
+                $identifier=fmt("%s|go_mitm_browser", c$id$orig_h),
                 $suppress_for=15mins]);
         }
     }
