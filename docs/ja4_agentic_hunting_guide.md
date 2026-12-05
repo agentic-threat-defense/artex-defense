@@ -87,7 +87,7 @@ All values below were captured from live TCP/TLS/HTTP handshakes inside isolated
 
 ---
 
-## 4. Six Durable Hunting Patterns (Copy-Paste Queries)
+## 4. Durable Hunting Patterns (Copy-Paste Queries)
 
 ### 4.1 Browser-UA vs. Non-Browser `JA4` / `JA4H` Impersonation (Cloudflare WAF / Splunk / KQL)
 
@@ -160,6 +160,10 @@ WHERE (distinct_ja4 = 1 AND distinct_ua_families >= 3 AND non_asset_4xx >= 3)
    OR ((distinct_ja4 >= 3 OR (distinct_ja4h >= 3 AND distinct_ua_families >= 2)) AND non_asset_4xx >= 3);
 ```
 
+> [!NOTE]
+> **Why Multi-Stack `(JA4_b, JA4_c)` Whiplash Beats Single-Library `JA4_a` / ALPN Variance:**
+> By the FoxIO JA4 spec, both **SNI (`0x0000`)** and **ALPN (`0x0010`)** are excluded from `JA4_c`. Consequently, a *single benign library* (`libcurl`, Python/OpenSSL, or Go `crypto/tls`) legitimately emits multiple `JA4_a` prefixes and ALPNs (`h2`, `h1`, `00`) with identical `JA4_b + JA4_c` whenever one source IP (CI/CD runner, Kubernetes NAT egress, monitoring box, corporate proxy) talks to both domains (`d`) and IP literals (`i`), mixes HTTP/2 with HTTP/1.1 or raw TLS (SMTPS/LDAPS/Postgres/Redis), or falls back to TLS 1.2 (`t12`). Likewise, when `python-requests` or `curl` runs *through* ARTEX's Go recording proxy, the wire TLS handshake is **Go `crypto/tls`** (Go's `JA4_b + JA4_c`), not Python or `libcurl`. For JA4-only telemetry, group by distinct **`(JA4_b, JA4_c)` TLS stacks** from the same source to the same target rather than `JA4_a`/ALPN toggles of one library—and when HTTP is visible, pair with **Section 4.5** below.
+
 ### 4.3 Raw-IP TLS (`t13i` / `t12i`) & Go-Stack Correlation Pivot (KQL — Sentinel / MDE Network / Zeek)
 
 ```kql
@@ -189,8 +193,8 @@ When ARTEX routes non-Go tools (`python-requests`, Playwright `HeadlessChrome`, 
 2. **Every remaining header is sorted strictly in ASCII lexicographical order** by canonicalized header key.
 
 That creates two high-signal, client-agnostic wire anomalies that real native clients never emit:
-- **`python-requests` header inversion:** Native `python-requests` (`urllib3`) **always** sends `Accept-Encoding` *before* `Accept: */*`. Go's alphabetical sort flips them to `Accept: */*\r\nAccept-Encoding: gzip, deflate...` — detected natively by **Suricata `sid:9100028`** ([rules/network/artex_edge_and_harness.rules](../rules/network/artex_edge_and_harness.rules)) and **Zeek `ArtexDefense::Go_MITM_Header_Reserialization`** ([rules/network/artex_agentic_cadence.zeek](../rules/network/artex_agentic_cadence.zeek)).
-- **Browser / Playwright alphabetical re-serialization:** Native Chrome/Playwright puts `Connection`/`sec-ch-ua` before `User-Agent` and `Sec-Fetch-*` before `Accept-Encoding`; native Firefox puts `Accept-Language` before `Accept-Encoding`. Zeek's `http_all_headers` handler detects `Host` → `User-Agent` followed by `>=3` strictly Go-sorted headers including browser headers (`Accept-Language`, `Sec-Fetch-*`, `Sec-Ch-Ua`, `Upgrade-Insecure-Requests`), catching Playwright routed through Go MITM proxies even when TLS `JA4` is unavailable or bypassed.
+- **`python-requests` header inversion (default *and* spoofed browser UAs):** Native `python-requests` (`urllib3`) **always** sends `Accept-Encoding` *before* `Accept: */*`. Go's alphabetical sort flips them to `Accept: */*\r\nAccept-Encoding: gzip, deflate...` — detected natively by **Suricata `sid:9100028`** ([rules/network/artex_edge_and_harness.rules](../rules/network/artex_edge_and_harness.rules)) and **Zeek `ArtexDefense::Go_MITM_Header_Reserialization`** ([rules/network/artex_agentic_cadence.zeek](../rules/network/artex_agentic_cadence.zeek)). Zeek's Case A catches both default `python-requests/*` UAs and spoofed browser UAs (`Chrome/`, `HeadlessChrome/`, `Firefox/`, `Edg/`) while anchoring `Accept` strictly to exact `*/*` and `Accept-Encoding` to `gzip, deflate[, br|zstd]` so commodity Go crawlers mimicking Chrome's full `Accept: text/html,...` header do not false-positive.
+- **Browser / Playwright alphabetical re-serialization:** Native Chrome/Playwright puts `Connection`/`sec-ch-ua` before `User-Agent` and `Sec-Fetch-*` before `Accept-Encoding`; native Firefox puts `Accept-Language` before `Accept-Encoding`. Zeek's `http_all_headers` Case B detects `Host` → `User-Agent` followed by `>=3` strictly Go-sorted headers gated on Fetch Metadata / Client-Hints (`Sec-Fetch-*` or `Sec-Ch-Ua*`), catching Chromium/Playwright/Firefox routed through Go MITM proxies while excluding commodity Go crawlers that only spoof `User-Agent` + `Accept-Language`.
 
 > [!NOTE]
 > **Reverse-Proxy Deployment Caveat:** Legitimate Go-based reverse/forward proxies (e.g., **Caddy**, **Traefik**, Go `httputil.ReverseProxy`) also re-serialize HTTP headers alphabetically. Deploy `sid:9100028` and `Go_MITM_Header_Reserialization` at the **outer internet edge** (in front of internal Go reverse proxies) and add any trusted Go proxy IPs to `ArtexDefense::trusted_go_reverse_proxies` in Zeek.
