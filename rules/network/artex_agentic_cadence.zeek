@@ -271,7 +271,7 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
     local accept_enc_pos: count = 0;
     local accept_val = "";
     local accept_enc_val = "";
-    local has_browser_hdr = F;
+    local has_sec_fetch = F;
 
     while ( idx <= n )
         {
@@ -298,17 +298,19 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
             accept_enc_pos = idx;
             accept_enc_val = val;
             }
-        else if ( uname == "ACCEPT-LANGUAGE" || uname == "UPGRADE-INSECURE-REQUESTS" || /^SEC-(FETCH|CH-UA)/ in uname )
+        else if ( /^SEC-(FETCH|CH-UA)/ in uname )
             {
-            has_browser_hdr = T;
+            has_sec_fetch = T;
             }
         ++idx;
         }
 
     # Case A: python-requests (default UA OR spoofed browser UA) flipped by Go WriteSubset
-    # (Host #1, User-Agent #2, Accept: */* BEFORE Accept-Encoding: gzip, deflate..., all remaining headers Go-sorted)
+    # Require exact Accept: */* and anchored Accept-Encoding: gzip, deflate[, br|zstd] so Go crawlers
+    # mimicking Chrome's full Accept: text/html,...,*/*;q=0.8 header do not match Case A.
     if ( (is_py_req || is_browser) && accept_pos > 0 && accept_enc_pos > accept_pos &&
-         /\*\/\*/ in accept_val && /gzip,[[:space:]]*deflate/i in accept_enc_val )
+         /^[[:space:]]*\*\/\*[[:space:]]*$/ in accept_val &&
+         /^[[:space:]]*gzip,[[:space:]]*deflate([[:space:]]*,[[:space:]]*(br|zstd)){0,2}[[:space:]]*$/i in accept_enc_val )
         {
         NOTICE([$note=Go_MITM_Header_Reserialization,
                 $conn=c,
@@ -318,8 +320,10 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
         return;
         }
 
-    # Case B: Browser / Playwright UA with Host #1, User-Agent #2, and >=3 strictly Go-sorted remaining headers
-    if ( is_browser && rem_count >= 3 && accept_enc_pos > 0 && has_browser_hdr )
+    # Case B: Browser / Playwright UA with Host #1, User-Agent #2, >=3 strictly Go-sorted remaining headers,
+    # and Fetch Metadata / Client-Hints (Sec-Fetch-* or Sec-Ch-Ua*) to exclude commodity Go crawlers
+    # that only spoof User-Agent + Accept-Language.
+    if ( is_browser && rem_count >= 3 && accept_enc_pos > 0 && has_sec_fetch )
         {
         NOTICE([$note=Go_MITM_Header_Reserialization,
                 $conn=c,

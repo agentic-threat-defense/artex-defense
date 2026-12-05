@@ -152,6 +152,12 @@ def test_zeek_script_decouples_c2_relays_and_bounds_notice_identifiers() -> None
     assert "event http_all_headers(" in text, "Zeek Go MITM check must inspect full ordered http_all_headers list"
     assert '$identifier=fmt("%s|go_mitm_pyreq"' in text and '$identifier=fmt("%s|go_mitm_browser"' in text
     assert "(is_py_req || is_browser)" in text and "gzip,[[:space:]]*deflate" in text
+    assert "/^[[:space:]]*\\*\\/\\*[[:space:]]*$/ in accept_val" in text, (
+        "Case A must anchor Accept: */* so Go crawlers sending Chrome text/html,...,*/*;q=0.8 do not FP"
+    )
+    assert "has_sec_fetch" in text and "/^SEC-(FETCH|CH-UA)/ in uname" in text, (
+        "Case B must require Sec-Fetch-*/Sec-Ch-Ua* rather than bare Accept-Language to avoid Go crawler FPs"
+    )
     assert "\\s" not in text, "Zeek uses Flex/POSIX regexes; use [[:space:]] instead of PCRE \\s"
 
     suri = (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8")
