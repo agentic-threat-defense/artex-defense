@@ -151,6 +151,8 @@ def test_zeek_script_decouples_c2_relays_and_bounds_notice_identifiers() -> None
     assert "trusted_go_reverse_proxies" in text, "Zeek Go MITM header check must expose trusted_go_reverse_proxies allowlist"
     assert "event http_all_headers(" in text, "Zeek Go MITM check must inspect full ordered http_all_headers list"
     assert '$identifier=fmt("%s|go_mitm_pyreq"' in text and '$identifier=fmt("%s|go_mitm_browser"' in text
+    assert "(is_py_req || is_browser)" in text and "gzip,[[:space:]]*deflate" in text
+    assert "\\s" not in text, "Zeek uses Flex/POSIX regexes; use [[:space:]] instead of PCRE \\s"
 
     suri = (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8")
     assert "sid:9100028;" in suri, "Suricata pack must include sid:9100028 python-requests Go MITM header inversion rule"

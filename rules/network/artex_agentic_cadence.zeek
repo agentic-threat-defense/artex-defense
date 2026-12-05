@@ -305,13 +305,14 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
         ++idx;
         }
 
-    # Case A: python-requests flipped by Go WriteSubset (Accept: */* BEFORE Accept-Encoding: gzip, deflate...)
-    if ( is_py_req && accept_pos > 0 && accept_enc_pos > accept_pos &&
-         /\*\/\*/ in accept_val && /gzip/i in accept_enc_val )
+    # Case A: python-requests (default UA OR spoofed browser UA) flipped by Go WriteSubset
+    # (Host #1, User-Agent #2, Accept: */* BEFORE Accept-Encoding: gzip, deflate..., all remaining headers Go-sorted)
+    if ( (is_py_req || is_browser) && accept_pos > 0 && accept_enc_pos > accept_pos &&
+         /\*\/\*/ in accept_val && /gzip,[[:space:]]*deflate/i in accept_enc_val )
         {
         NOTICE([$note=Go_MITM_Header_Reserialization,
                 $conn=c,
-                $msg=fmt("python-requests HTTP headers re-serialized in Go net/http alphabetical order from %s (possible ARTEX go-mitm recorder): %s", c$id$orig_h, ua),
+                $msg=fmt("python-requests or spoofed-UA HTTP headers re-serialized in Go net/http alphabetical order from %s (possible ARTEX go-mitm recorder): %s", c$id$orig_h, ua),
                 $identifier=fmt("%s|go_mitm_pyreq", c$id$orig_h),
                 $suppress_for=15mins]);
         return;
