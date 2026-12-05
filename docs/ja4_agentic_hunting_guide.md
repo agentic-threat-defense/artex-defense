@@ -50,10 +50,10 @@ All values below were captured from live TCP/TLS/HTTP handshakes inside isolated
 | **Go 1.22.12** | HTTP/1.1 only (`TLSNextProto={}`, SNI) | `t13d141000_cbb2034c60b8_e7c285222651` | 256 B | Missing ALPN (`00`) |
 | **Go 1.22.12** | Default `net/http` (raw IP, no SNI) | `t13i1410h2_cbb2034c60b8_e7c285222651` | 251 B | **`t13i`** (no SNI) |
 | **Go 1.22.12** | Capped at TLS 1.2 (SNI) | `t12d1110h2_cba83a0ed4ae_824bd91ab3e2` | 224 B | **`t12d`** fallback |
-| **Go 1.23.12** | Default `net/http` (HTTP/2, SNI) | `t13d1311h2_f57a46bbacb6_e7c285222651` | 1,494 B | `JA4_a`/`JA4_b` drifted (`13` ciphers, PQ keyshare); **`JA4_c` unchanged** |
+| **Go 1.23.12** | Default `net/http` (HTTP/2, SNI) | `t13d1311h2_f57a46bbacb6_e7c285222651` | 1,494 B | `JA4_a`/`JA4_b` drifted (`13` ciphers, `X25519Kyber768Draft00` PQ keyshare); **`JA4_c` unchanged** |
 | **Go 1.23.12** | HTTP/1.1 only (no ALPN, SNI) | `t13d131000_f57a46bbacb6_e7c285222651` | 1,476 B | Missing ALPN (`00`), **`JA4_c` unchanged** |
 | **Go 1.23.12** | Default `net/http` (raw IP, no SNI) | `t13i1310h2_f57a46bbacb6_e7c285222651` | 1,471 B | **`t13i`** (no SNI), **`JA4_c` unchanged** |
-| **Go 1.24.13** | Default `net/http` (HTTP/2, SNI) | `t13d1311h2_f57a46bbacb6_e7c285222651` | 1,494 B | Matches Go 1.23.12 (`X25519MLKEM768` PQ keyshare) |
+| **Go 1.24.13** | Default `net/http` (HTTP/2, SNI) | `t13d1311h2_f57a46bbacb6_e7c285222651` | 1,494 B | Switched PQ keyshare to finalized NIST `X25519MLKEM768` (identical keyshare length & wire `JA4` as Go 1.23) |
 | **Go 1.24.13** | Default `net/http` (raw IP, no SNI) | `t13i1310h2_f57a46bbacb6_e7c285222651` | 1,471 B | **`t13i`** (no SNI) |
 | **Go 1.24.13** | Capped at TLS 1.2 (SNI) | `t12d1010h2_a8cf61a50a39_824bd91ab3e2` | 222 B | **`t12d`** fallback |
 
@@ -69,9 +69,9 @@ All values below were captured from live TCP/TLS/HTTP handshakes inside isolated
 | **Python 3.11 / OpenSSL 3.0** (`urllib`/`http.client`, SNI, Debian 12) | `t13d311100_e8f1e7e78f70_d41ae481755e` | `31` ciphers (`>=26`), ALPN `00` |
 | **Python 3.11 / OpenSSL 3.0** (raw IP, no SNI) | `t13i311000_e8f1e7e78f70_d41ae481755e` | `t13i` (no SNI), `31` ciphers, ALPN `00` |
 | **Python 3.11 / OpenSSL 3.0** (ALPN `h2` / `http/1.1`) | `t13d3112h2_e8f1e7e78f70_d41ae481755e` / `t13d3112h1_e8f1e7e78f70_d41ae481755e` | `31` ciphers (`>=26`) |
-| **Python 3.14 / OpenSSL 3.6.5** (`urllib`/`ssl`, SNI) | `t13d171200_ab0a1bf427ad_ecd0401ec68b` | ALPN `00` (notice cipher count dropped `31 -> 17`!) |
-| **`curl` 8.23.0 / OpenSSL 3.6.5** (SNI, HTTP/2) | `t13d3013h2_1d37bd780c83_8537cf56674e` | `30` ciphers (`>=26`) |
-| **`curl` 8.23.0 / OpenSSL 3.6.5** (raw IP, no SNI) | `t13i3012h2_1d37bd780c83_8537cf56674e` | `t13i` (no SNI), `30` ciphers (`>=26`) |
+| **Python 3.14.8 / OpenSSL 3.6.5** (`urllib`/`ssl`, SNI, Arch Linux rolling) | `t13d171200_ab0a1bf427ad_ecd0401ec68b` | ALPN `00` (notice cipher count dropped `31 -> 17`!) |
+| **`curl` 8.23.0 / OpenSSL 3.6.5** (SNI, HTTP/2, Arch Linux rolling) | `t13d3013h2_1d37bd780c83_8537cf56674e` | `30` ciphers (`>=26`) |
+| **`curl` 8.23.0 / OpenSSL 3.6.5** (raw IP, no SNI, Arch Linux rolling) | `t13i3012h2_1d37bd780c83_8537cf56674e` | `t13i` (no SNI), `30` ciphers (`>=26`) |
 | **Python / OpenSSL TLS 1.2 fallback** (SNI) | `t12d280700_d943125447b4_e7e480e5a997` | `t12`, `28` ciphers, `07` exts, ALPN `00` |
 
 ### 3.3 HTTP Header Fingerprints (`JA4H`) — Why `JA4H` Outlasts `JA4` Drift
@@ -91,7 +91,7 @@ All values below were captured from live TCP/TLS/HTTP handshakes inside isolated
 
 ### 4.1 Browser-UA vs. Non-Browser `JA4` / `JA4H` Impersonation (Cloudflare WAF / Splunk / KQL)
 
-**Why it works:** Even a 12-second-paced stealth agent spoofing `Chrome/131` from `curl`, Python, or Go `net/http` fails TLS/HTTP header authenticity on the very first request. Always exclude honest automation (`HeadlessChrome`, `Playwright`, `Selenium`, `Cypress`, `; wv)`), CORS `OPTIONS` (`op*`), proxy `CONNECT` (`co*`), health probes (`/healthz`, `/metrics`), and L7 reverse proxies (skip TLS `JA4`, keep `JA4H`).
+**Why it works:** Even a 12-second-paced stealth agent spoofing `Chrome/131` from `curl`, Python, or Go `net/http` fails TLS/HTTP header authenticity on the very first request. Always exclude honest automation (`HeadlessChrome`, `Playwright`, `Selenium`, `Cypress`, `; wv)`), CORS `OPTIONS` (`op*`), proxy `CONNECT` (`co*`), `HEAD` health probes (`he*`), status paths (`/healthz`, `/metrics`), and L7 reverse proxies (skip TLS `JA4`, keep `JA4H`).
 
 ```spl
 /* Splunk SPL — Browser-UA Stack Impersonation (JA4 or Stripped CLI JA4H) */
@@ -107,7 +107,7 @@ index=web_or_proxy
       OR match(ja4, "^t13[di][0-9]{2}0[0-8]")
     ), 1, 0)
 | eval ja4h_mismatch=if(
-    isnotnull(ja4h) AND match(ja4h, "^(?!op|co)[a-z]{2}[0-9]{2}[cn][rn]0[0-5]0000_"),
+    isnotnull(ja4h) AND match(ja4h, "^(?!op|co|he)[a-z]{2}[0-9]{2}[cn][rn](0[0-5][a-z0-9]{4}|0[0-7]0000)_"),
     1, 0)
 | where ja4_mismatch=1 OR ja4h_mismatch=1
 | stats count dc(uri_path) AS distinct_paths values(ja4) AS ja4s values(ja4h) AS ja4hs values(http_user_agent) AS uas by src_ip, dest_host
@@ -119,21 +119,28 @@ index=web_or_proxy
 
 ```sql
 -- Run against Zeek/YAF/Proxy flows enriched with ja4, ja4h, user_agent, status_code
+-- Normalizes JA4 to its (JA4_b, JA4_c) stack suffix (chars 12+) so SNI/ALPN/TLS-version
+-- shifts from one Go proxy do not split distinct_ja4_stacks.
 WITH windowed AS (
   SELECT
     source_host,
     dest_host,
-    COUNT(DISTINCT NULLIF(TRIM(ja4), ''))  AS distinct_ja4,
+    COUNT(DISTINCT CASE
+      WHEN LENGTH(TRIM(ja4)) = 36 AND SUBSTR(TRIM(ja4), 11, 1) = '_' AND SUBSTR(TRIM(ja4), 24, 1) = '_'
+        THEN SUBSTR(TRIM(ja4), 12)
+      ELSE NULL
+    END) AS distinct_ja4_stacks,
     COUNT(DISTINCT NULLIF(TRIM(ja4h), '')) AS distinct_ja4h,
     COUNT(DISTINCT CASE
       WHEN COALESCE(TRIM(user_agent), '') = '' THEN NULL
       WHEN user_agent ILIKE '%curl/%'          THEN 'curl'
       WHEN user_agent ILIKE '%python%'         THEN 'python'
+      WHEN user_agent ILIKE '%httpx%'          THEN 'httpx'
       WHEN user_agent ILIKE '%Go-http%'        THEN 'go'
       WHEN user_agent ILIKE '%Chrome/%'        THEN 'chrome'
       WHEN user_agent ILIKE '%Firefox/%'       THEN 'firefox'
       WHEN user_agent ILIKE '%Nuclei%'         THEN 'nuclei'
-      ELSE LEFT(user_agent, 20)
+      ELSE 'other'
     END) AS distinct_ua_families,
     SUM(CASE
       WHEN status_code >= 400
@@ -150,14 +157,14 @@ WITH windowed AS (
 SELECT
   *,
   CASE
-    WHEN distinct_ja4 = 1 AND distinct_ua_families >= 3 AND non_asset_4xx >= 3
+    WHEN distinct_ja4_stacks = 1 AND distinct_ua_families >= 3 AND non_asset_4xx >= 3
       THEN 'JA4_PROXY_COLLAPSE (Go MITM Proxy ON)'
-    WHEN (distinct_ja4 >= 3 OR (distinct_ja4h >= 3 AND distinct_ua_families >= 2)) AND non_asset_4xx >= 3
+    WHEN (distinct_ja4_stacks >= 3 OR (distinct_ja4h >= 3 AND distinct_ua_families >= 2)) AND non_asset_4xx >= 3
       THEN 'JA4_STACK_WHIPLASH (Proxy OFF)'
   END AS pattern
 FROM windowed
-WHERE (distinct_ja4 = 1 AND distinct_ua_families >= 3 AND non_asset_4xx >= 3)
-   OR ((distinct_ja4 >= 3 OR (distinct_ja4h >= 3 AND distinct_ua_families >= 2)) AND non_asset_4xx >= 3);
+WHERE (distinct_ja4_stacks = 1 AND distinct_ua_families >= 3 AND non_asset_4xx >= 3)
+   OR ((distinct_ja4_stacks >= 3 OR (distinct_ja4h >= 3 AND distinct_ua_families >= 2)) AND non_asset_4xx >= 3);
 ```
 
 > [!NOTE]
@@ -173,8 +180,8 @@ NetworkTlsTelemetry
 | where JA4 startswith "t13i" or JA4 startswith "t12i"
    or (JA4 endswith "_e7c285222651" and RemotePort in (8443, 8787, 8788, 8790, 8890, 18899))
 | summarize Flows=count(), BytesOut=sum(SentBytes), BytesIn=sum(ReceivedBytes),
-            DistinctJA4=make_set(JA4, 10), Ports=make_set(RemotePort, 10)
-            by SrcIp, DstIp, Sni
+            DistinctJA4=make_set(JA4, 10), Snis=make_set(Sni, 10), Ports=make_set(RemotePort, 10)
+            by SrcIp, DstIp
 | where Flows >= 3
 | sort by BytesOut desc
 ```
