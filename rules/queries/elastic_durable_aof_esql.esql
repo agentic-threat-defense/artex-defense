@@ -98,7 +98,7 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
     distinct_paths = COUNT_DISTINCT(path_low),
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
-  BY source.ip, user_agent.original
+  BY source.ip, ua_low
 | SORT hits ASC
 | LIMIT 100
 
@@ -126,7 +126,8 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
       "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
       "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
     )
-  AND (destination.bytes IS NULL OR TO_LONG(destination.bytes) > 0)
+  AND destination.bytes IS NOT NULL
+  AND TO_LONG(destination.bytes) > 0
 | STATS
     flows = COUNT(*),
     fwd_mb = ROUND(SUM(COALESCE(TO_LONG(source.bytes), TO_LONG(0))) / 1048576.0, 2),
@@ -209,8 +210,9 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
 FROM logs-aws.cloudtrail-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND aws.cloudtrail.user_identity.arn IS NOT NULL
+  AND source.ip IS NOT NULL
 | EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
-       src_low = TO_LOWER(COALESCE(TO_STRING(source.ip), "")),
+       src_low = TO_LOWER(TO_STRING(source.ip)),
        ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
        key_id = COALESCE(TO_STRING(aws.cloudtrail.user_identity.access_key_id), ""),
        err_str = COALESCE(TO_STRING(aws.cloudtrail.error_code), TO_STRING(error.code), ""),
@@ -227,7 +229,11 @@ FROM logs-aws.cloudtrail-*
        ),
        is_aws_internal_src = (src_low == "aws internal" OR src_low LIKE "*.amazonaws.com"),
        is_denied = err_str IN ("Client.DryRunOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Client.UnauthorizedOperation"),
-       is_secret_read = event.action IN ("GetSecretValue", "GetParameter", "GetParametersByPath", "DescribeInstanceAttribute", "FilterLogEvents")
+       is_secret_read = (
+           event.action == "GetSecretValue"
+           OR (event.action IN ("GetParameter", "GetParameters", "GetParametersByPath") AND params_low LIKE "*withdecryption*true*")
+           OR (event.action == "DescribeInstanceAttribute" AND params_low LIKE "*userdata*")
+       )
 | WHERE NOT is_console_session
   AND NOT is_aws_internal_src
   AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|cloudcustodian|cloudsploit|securitymonkey|datadog|wiz|orca|prisma|cspm).*"
@@ -238,10 +244,10 @@ FROM logs-aws.cloudtrail-*
     denied_actions = COUNT_DISTINCT(event.action) WHERE is_denied,
     dryrun_hits = COUNT(*) WHERE err_str == "Client.DryRunOperation",
     cw_secret_hits = COUNT(*) WHERE event.action == "FilterLogEvents" AND params_low RLIKE ".*(password|akia|asia|secret|token|bearer).*",
-    userdata_or_ssm = COUNT(*) WHERE is_secret_read AND (params_low LIKE "*userdata*" OR params_low LIKE "*withdecryption*true*"),
+    userdata_or_ssm = COUNT(*) WHERE is_secret_read,
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
-  BY aws.cloudtrail.user_identity.arn, source.ip, bucket = DATE_TRUNC(15 minutes, @timestamp)
+  BY aws.cloudtrail.user_identity.arn, src_low, bucket = DATE_TRUNC(15 minutes, @timestamp)
 | WHERE cw_secret_hits >= 1
      OR dryrun_hits >= 4
      OR userdata_or_ssm >= 4

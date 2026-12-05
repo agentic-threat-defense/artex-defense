@@ -14,6 +14,10 @@
   - Microsoft MDE & Sentinel (KQL): `rules/queries/microsoft_mde_kql.kql`
   - CrowdStrike Falcon (LogScale CQL): `rules/queries/crowdstrike_logscale_cql.cql`
   - SentinelOne (S1QL / PowerQuery): `rules/queries/sentinelone_s1ql.s1ql`
+- **Portable Top-5 Durable AOF behavioral packs (Zero-IOC cross-surface):**
+  - Splunk SPL: `rules/queries/splunk_durable_aof_detections.spl`
+  - Databricks / Spark SQL: `rules/queries/databricks_durable_aof_detections.sql`
+  - Elastic ES|QL (ECS): `rules/queries/elastic_durable_aof_esql.esql`
 - **Auto-compiled pySigma packs (validated 0 schema errors via `artex-hunt sigma-compile`):**
   - `rules/queries/compiled_sigma/compiled_esql_ecs.esql` (21 rules)
   - `rules/queries/compiled_sigma/compiled_lucene_ecs.lucene` (21 rules)
@@ -29,6 +33,8 @@
   - `rules/yara/gti_retrohunt_vaporpanda_bloodalchemy_artex.yar`
 - **External Intel & Infrastructure Hunting Templates (GTI, Censys, Hunt.io, Team Cymru, FoxIO JA4+, GreyNoise):**
   - `rules/intel_hunting/enterprise_intel_hunt_queries.md`
+  - `rules/intel_hunting/adjacent_china_nexus_edge_and_idp_hunts.md`
+  - `rules/intel_hunting/ja4_agentic_patterns.json`
 
 ---
 

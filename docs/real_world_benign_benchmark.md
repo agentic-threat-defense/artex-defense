@@ -39,7 +39,7 @@ All 9 corpora are reputable, public, uncurated real-world logs downloaded into g
 | **`flaws_cloudtrail05.json`** | 100,000 | 8 | **8** | **8 / 8 real attackers** (`Level6` & `backup` `CreateKeyPair` + `RunInstances`); **0 benign FPs** | **0.00** |
 | **`flaws_cloudtrail10.json`** | 100,000 | 6 | **6** | **6 / 6 real attackers** (`Level6` & `backup` `CreateKeyPair` + `RunInstances`); **0 benign FPs** | **0.00** |
 | **`empire_mimikatz_logonpasswords`** | 6,026 | 0 | **0** | **0 benign FPs** across 6,026 real Windows Sysmon/Security events *(note: in-memory LSASS `ProcessAccess` EID 10 is out of scope for CLI command-line rules and requires EDR/Sysmon EID 10 rules)* | **0.00** |
-| **Combined Total (Phase 1 + 2)** | **615,169** | **646** (`391` benign + `255` TP) | **279** (`24` benign + `255` TP) | **-93.9% benign alert reduction** (`391 → 24`, or **`9` ex-CSPM = -97.7%**) while retaining **255 / 255 real TPs** and **138 / 138 automated tests** | **0.39** *(0.15 ex-CSPM)* |
+| **Combined Total (Phase 1 + 2)** | **615,169** | **646** (`391` benign + `255` TP) | **279** (`24` benign + `255` TP) | **-93.9% benign alert reduction** (`391 → 24`, or **`9` ex-CSPM = -97.7%**) while retaining **255 / 255 real TPs** (138 / 138 automated tests at Phase 2 completion) | **0.39** *(0.15 ex-CSPM)* |
 
 ---
 

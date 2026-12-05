@@ -159,10 +159,13 @@ def test_zeek_script_decouples_c2_relays_and_bounds_notice_identifiers() -> None
         "Case B must require Sec-Fetch-*/Sec-Ch-Ua* rather than bare Accept-Language to avoid Go crawler FPs"
     )
     assert "\\s" not in text, "Zeek uses Flex/POSIX regexes; use [[:space:]] instead of PCRE \\s"
+    assert 'hlist[idx]$name == "CONTENT-LENGTH"' in text and "while ( idx <= n && idx in hlist &&" in text, (
+        "Zeek Go MITM check must skip Content-Length/Transfer-Encoding and Connection: close in any order"
+    )
 
     suri = (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8")
     assert "sid:9100028;" in suri, "Suricata pack must include sid:9100028 python-requests Go MITM header inversion rule"
-    assert 'content:"Accept: */*|0d 0a|Accept-Encoding: gzip, deflate";' in suri
+    assert 'content:"Accept: */*|0d 0a|"; content:"Accept-Encoding: gzip, deflate"; distance:0;' in suri
 
 
 def _tier1_query_code(text: str) -> str:
@@ -237,7 +240,7 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
     assert 'ResultType in ("500121", "50074")' not in kql, "Entra 50074 is normal MFA challenge, not failure"
     assert 'ResultType == "500121"' in kql
     assert "(?<!" not in kql, "KQL uses RE2 and does not support lookbehinds (?<!)"
-    assert 'RemotePort == 8890 and InitiatingProcessFileName startswith "ZSA"' in kql
+    assert 'RemotePort == 8890 and (InitiatingProcessFileName startswith "ZSA" or InitiatingProcessFileName startswith "Zscaler")' in kql
     assert 'ProcessCommandLine has "metadata.google.internal"' in kql
     assert '";", "&&"' not in kql, "KQL has_any() only matches alphanumeric terms, never pure punctuation"
     assert r'matches regex @"[;|&`]|\$\("' in kql
@@ -273,7 +276,7 @@ def test_handwritten_siem_queries_pass_syntax_and_fp_linter() -> None:
     assert "module.path contains:anycase" in s1ql
     assert "/etc/passwd" in s1ql
     assert "src.process.parent.name" not in s1ql, "Inverted S1QL 2.0 parent/child lineage"
-    assert 'dst.port.number == 8890 AND src.process.name startsWith:anycase "ZSA"' in s1ql
+    assert 'dst.port.number == 8890 AND (src.process.name startsWith:anycase "ZSA" OR src.process.name startsWith:anycase "Zscaler")' in s1ql
     assert 'tgt.process.cmdline contains:anycase "metadata.google.internal"' in s1ql
     assert '"puma", "unicorn", "unicorn_rails", "passenger"' in s1ql and '"ruby", "ruby.exe"' in s1ql
     assert 'endpoint.type == "server"' in s1ql and "cloudflared" in s1ql and "devtunnel" in s1ql
@@ -597,3 +600,135 @@ def test_elastic_durable_top5_esql_pack_passes_hygiene() -> None:
     )
     assert "is_aws_internal_src" in esql_code and "cloudsploit" in esql_code
     assert "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\\\.exe)?" in esql_code
+
+
+def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
+    """Permanent repo-wide linter guarding against recurring SIEM query & doc bugs.
+
+    Catches across ALL handwritten SIEM packs (`rules/queries/*`), intel JSON, Python
+    engine (`detectors.py`), and public markdown docs (`docs/*.md`, `README.md`):
+      1. Full `JA4` or `JA4_a_JA4_b` stack counting instead of `(JA4_b, JA4_c)` normalization.
+      2. Coupled `JA4H` regexes (`0[0-5]0000_`) or missing `HEAD` (`he`) exclusion.
+      3. Browser-UA impersonation falsely flagging raw-IP `|t13i)` or unbounded `LEFT(user_agent, N)`.
+      4. Splunk `bucket _time` truncating `_time` before `min(_time)`/`max(_time)`.
+      5. KQL `coalesce(tostring(...))` empty-string trap & naive IPv6 `split(IPAddress, ":")[2]`.
+      6. ES|QL Lucene Automaton `RLIKE` traps (literal `$`, unescaped `[a-z0-9.-]` / `[-_/]` / `[/?&#]`,
+         and mixed-type `COALESCE(TO_LONG(...), 0)`).
+      7. SQL `LIKE '%_%_%'` single-char wildcard trap.
+      8. Runtime-parent parity (`php-cgi`, `bun`, `deno`, versioned `apache`/`tomcat`) & doc rule counts.
+    """
+    import re
+    from artex_defense.detectors import _is_non_browser_ja4h, _ja4_stack_key
+
+    docs_root = REPO_ROOT / "docs"
+    query_files = sorted((RULES_ROOT / "queries").glob("*.*"))
+    public_docs = [REPO_ROOT / "README.md"] + sorted(
+        p for p in docs_root.glob("*.md") if p.is_file()
+    )
+
+    # 1. Python engine unit guards: (JA4_b, JA4_c) stack collapse + JA4H HEAD/Accept-Language rules
+    go_variants = {
+        _ja4_stack_key("t13d1311h2_f57a46bbacb6_e7c285222651"),
+        _ja4_stack_key("t13i1310h2_f57a46bbacb6_e7c285222651"),
+        _ja4_stack_key("t13d131000_f57a46bbacb6_e7c285222651"),
+    }
+    assert go_variants == {"f57a46bbacb6_e7c285222651"}, "Go SNI/ALPN JA4_a variants must collapse to 1 stack"
+    assert _is_non_browser_ja4h("ge11nn04enus_fe444ad14866_000000000000_000000000000"), (
+        "<=5-header CLI spoofing Accept-Language: en-US must still trigger JA4H impersonation"
+    )
+    assert _is_non_browser_ja4h("po11nn060000_a9e6c43a0296_000000000000_000000000000"), (
+        "6-header CLI missing Accept-Language must trigger JA4H impersonation"
+    )
+    assert _is_non_browser_ja4h("he11nn030000_cd680697de12_000000000000_000000000000") == "", (
+        "HEAD probes (he*) must be excluded from stripped-CLI JA4H impersonation"
+    )
+    assert _is_non_browser_ja4h("ge11nn09enus_5e81b34521f1_000000000000_000000000000") == ""
+    assert _is_non_browser_ja4h("ge11cr060000_bbb_111") == "", (
+        "6-header SPA request carrying Cookie+Referer (cr) must not false-positive as stripped CLI"
+    )
+    assert _is_non_browser_ja4h("ge11nn120000_5e81b34521f1_000000000000_000000000000") == ""
+
+    # 2. Repo-wide forbidden anti-patterns across all handwritten queries & public docs
+    for path in query_files + public_docs + [RULES_ROOT / "intel_hunting" / "ja4_agentic_patterns.json"]:
+        text = path.read_text(encoding="utf-8")
+        assert "|t13i)" not in text, f"{path.name}: Browser-UA JA4 regex must not flag raw-IP real browsers (|t13i)"
+        assert "LEFT(user_agent," not in text, f"{path.name}: Do not use unbounded LEFT(user_agent, N) for UA families"
+        assert "LIKE '%_%_%'" not in text, f"{path.name}: SQL LIKE '_' is a wildcard; check LENGTH() & SUBSTR() instead"
+        assert "split(<JA4>, '_')[0] || '_' || split(<JA4>, '_')[1]" not in text, (
+            f"{path.name}: Group by (JA4_b, JA4_c) [1]||[2], not JA4_a_JA4_b [0]||[1]"
+        )
+        assert "(?!op|co)[" not in text, f"{path.name}: JA4H negative lookahead must also exclude HEAD (?!op|co|he)"
+        assert "0[0-5]0000_" not in text, (
+            f"{path.name}: Decouple JA4H header count from lang=0000 so spoofed Accept-Language cannot bypass"
+        )
+
+    # 3. Splunk SPL specific guards (bucket _time truncation + JA4 stack normalization)
+    spl = (RULES_ROOT / "queries" / "splunk_durable_aof_detections.spl").read_text(encoding="utf-8")
+    assert "dc(ja4) as distinct_ja4" not in spl, "Splunk Q5 must normalize JA4 to (JA4_b, JA4_c) via substr(ja4, 12)"
+    assert "substr(ja4_clean, 12)" in spl
+    assert "| eval raw_ts=_time" in spl and "min(raw_ts)" in spl and "max(raw_ts)" in spl, (
+        "Splunk Q3 must capture raw_ts before `bucket _time` so `last_ts - first_ts` is not zeroed"
+    )
+
+    # 4. Databricks SQL specific guards
+    dbx = (RULES_ROOT / "queries" / "databricks_durable_aof_detections.sql").read_text(encoding="utf-8")
+    assert "COUNT(DISTINCT CASE WHEN ja4 <> '' THEN ja4 END)" not in dbx
+    assert "SUBSTR(TRIM(COALESCE(ja4, '')), 12)" in dbx
+
+    # 5. KQL specific guards (coalesce(tostring(...)) empty-string bug + naive IPv6 split)
+    for kql_path in sorted((RULES_ROOT / "queries").glob("*.kql")):
+        kql = kql_path.read_text(encoding="utf-8")
+        assert not re.search(r"coalesce\s*\(\s*tostring\s*\(", kql), (
+            f"{kql_path.name}: KQL coalesce() ignores only null, not ''; wrap tostring() with nullif(..., '')"
+        )
+        assert 'split(IPAddress, ":")[2]' not in kql, (
+            f"{kql_path.name}: Use parse_ipv6_mask(IPAddress, 48) instead of naive ':' splitting"
+        )
+
+    # 6. ES|QL Lucene Automaton RLIKE guards across BOTH elastic_durable_aof_esql.esql and elastic_ech_eql.eql
+    for es_path in (
+        RULES_ROOT / "queries" / "elastic_durable_aof_esql.esql",
+        RULES_ROOT / "queries" / "elastic_ech_eql.eql",
+    ):
+        es_text = es_path.read_text(encoding="utf-8")
+        for pat in re.findall(r'RLIKE\s+"((?:\\.|[^"\\])*)"', es_text):
+            assert not pat.endswith("$"), f"{es_path.name}: Literal '$' inside Lucene RLIKE causes 0% recall: {pat}"
+            assert "[a-z0-9.-]" not in pat, f"{es_path.name}: Escape '-' in Lucene char class: {pat}"
+            assert "[-_/]" not in pat, f"{es_path.name}: Escape '-' in Lucene char class: {pat}"
+            assert "[/?&#]" not in pat, f"{es_path.name}: Escape '&' in Lucene char class: {pat}"
+        assert not re.search(r"COALESCE\s*\(\s*TO_LONG\([^)]+\)\s*,\s*0\s*\)", es_text), (
+            f"{es_path.name}: Use TO_LONG(0) inside COALESCE(TO_LONG(...), TO_LONG(0)) for Elastic 9.5+ strict typing"
+        )
+
+    # 7. Runtime-parent parity across all 7 endpoint query packs
+    for fname in (
+        "elastic_durable_aof_esql.esql",
+        "elastic_ech_eql.eql",
+        "splunk_durable_aof_detections.spl",
+        "databricks_durable_aof_detections.sql",
+        "microsoft_mde_kql.kql",
+        "sentinelone_s1ql.s1ql",
+        "crowdstrike_logscale_cql.cql",
+    ):
+        txt = (RULES_ROOT / "queries" / fname).read_text(encoding="utf-8").lower()
+        for tok in ("php-cgi", "bun", "deno", "tomcat"):
+            assert tok in txt, f"{fname}: Missing runtime-parent parity token {tok!r}"
+
+    # 8. Suricata SID count & Zeek notice count consistency across core portal docs
+    suri_sids = len(
+        re.findall(
+            r"\bsid:910\d+;",
+            (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8"),
+        )
+    )
+    zeek_notices = len(
+        re.findall(
+            r"^\s+[A-Z][A-Za-z0-9_]+,\s*$",
+            (RULES_ROOT / "network" / "artex_agentic_cadence.zeek").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    )
+    for doc_name in ("index.md", "ROADMAP.md", "LAB_EVALUATION_GUIDE.md"):
+        dtxt = (docs_root / doc_name).read_text(encoding="utf-8")
+        assert str(suri_sids) in dtxt, f"docs/{doc_name}: Suricata SID count out of sync (expected {suri_sids})"
+        assert str(zeek_notices) in dtxt, f"docs/{doc_name}: Zeek notice count out of sync (expected {zeek_notices})"

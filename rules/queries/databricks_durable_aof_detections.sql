@@ -58,17 +58,17 @@ WITH ct_norm AS (
     END AS is_ec2_role,
     CASE
       WHEN LOWER(event_name) IN (
-        'getsecretvalue', 'getparameter', 'getparameters', 'sendcommand',
-        'describeinstanceattribute', 'createaccesskey', 'attachrolepolicy',
-        'attachuserpolicy', 'putrolepolicy', 'updateassumerolepolicy',
-        'createkeypair', 'runinstances'
+        'getsecretvalue', 'getparameter', 'getparameters', 'getparametersbypath',
+        'filterlogevents', 'sendcommand', 'describeinstanceattribute',
+        'createaccesskey', 'attachrolepolicy', 'attachuserpolicy',
+        'putrolepolicy', 'updateassumerolepolicy', 'createkeypair', 'runinstances'
       ) THEN 1
       ELSE 0
     END AS is_sensitive_api
   FROM security.aws_cloudtrail
   WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
     AND source_ip_address IS NOT NULL
-    AND NOT (source_ip_address RLIKE '^(10\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|192\\.168\\.|127\\.|AWS Internal|.*\\.amazonaws\\.com$)')
+    AND NOT (source_ip_address RLIKE '(?i)^(10\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|192\\.168\\.|127\\.|AWS Internal|.*\\.amazonaws\\.com$)')
 )
 SELECT
   window_15m,
@@ -109,7 +109,7 @@ WITH ct_prog AS (
     event_name,
     user_agent,
     CASE
-      WHEN LOWER(COALESCE(error_code, '')) RLIKE '(accessdenied|unauthorizedoperation|forbidden|permissiondenied|notauthorized)' THEN 1
+      WHEN LOWER(COALESCE(error_code, '')) RLIKE '(client\\.dryrunoperation|accessdenied|unauthorizedoperation|forbidden|permissiondenied|notauthorized)' THEN 1
       ELSE 0
     END AS is_authz_denied,
     CASE
@@ -125,13 +125,14 @@ WITH ct_prog AS (
     AND NOT (
       LOWER(event_name) = 'consolelogin'
       OR (
-        LOWER(COALESCE(user_agent, '')) RLIKE '(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/jakarta)'
+        LOWER(COALESCE(user_agent, '')) RLIKE '(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/(jakarta|netty)|awsconsole|aws console)'
         AND session_creation_date IS NOT NULL
         AND NOT COALESCE(user_identity_access_key_id, '') LIKE 'AKIA%'
       )
     )
+    AND NOT LOWER(COALESCE(source_ip_address, '')) RLIKE '^(aws internal|.*\\.amazonaws\\.com)$'
     -- Replace/extend with your verified per-environment IaC / CSPM role ARNs
-    AND NOT LOWER(COALESCE(user_identity_arn, '')) RLIKE '(terraform|cloudformation|aws-config|awsconfig-describe|securitymonkey|cloudsploit)'
+    AND NOT LOWER(COALESCE(user_identity_arn, '')) RLIKE '(terraform|atlantis|spacelift|github-actions|gitlab-ci|cloudformation|aws-config|awsconfig-describe|cloudcustodian|securitymonkey|cloudsploit|datadog|wiz|orca|prisma|cspm)'
 )
 SELECT
   window_2m,
@@ -176,8 +177,8 @@ WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
   AND (
     LOWER(COALESCE(command_line, '')) RLIKE '(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)'
     OR (
-      LOWER(COALESCE(parent_process_name, '')) RLIKE '(nginx|apache2?|httpd|tomcat|w3wp\\.exe|php-fpm[0-9.]*|php-cgi[0-9.]*|puma|unicorn|passenger|ruby|node|bun|deno|php|java)$'
-      AND LOWER(COALESCE(process_name, '')) RLIKE '(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh\\.exe)$'
+      LOWER(COALESCE(parent_process_name, '')) RLIKE '(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$'
+      AND LOWER(COALESCE(process_name, '')) RLIKE '(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh(\\.exe)?)$'
       AND NOT LOWER(COALESCE(command_line, '')) RLIKE '(--version|--help|logrotate|certbot|healthcheck)'
     )
   )
@@ -190,6 +191,8 @@ ORDER BY hit_count DESC;
 --    Catches forced error-class probing (400/404/405/415/422/500) even over
 --    literal Playwright/Chromium, enriched with supporting JA4/UA stack mismatch
 --    signals (JA4/UA alone stays supporting `hunt`, never standalone alert).
+--    Normalizes JA4 to `(JA4_b, JA4_c)` stack keys (chars 12+) and UAs to
+--    bounded client families so NAT/browser-version churn does not inflate counts.
 -- -----------------------------------------------------------------------------
 WITH web_non_asset AS (
   SELECT
@@ -198,10 +201,29 @@ WITH web_non_asset AS (
     uri_path,
     TRY_CAST(status_code AS INT) AS status_int,
     COALESCE(user_agent, '') AS ua,
-    COALESCE(ja4, '') AS ja4,
+    CASE
+      WHEN COALESCE(TRIM(user_agent), '') = '' THEN NULL
+      WHEN user_agent ILIKE '%curl/%'          THEN 'curl'
+      WHEN user_agent ILIKE '%python%'         THEN 'python'
+      WHEN user_agent ILIKE '%httpx%'          THEN 'httpx'
+      WHEN user_agent ILIKE '%Go-http%'        THEN 'go'
+      WHEN user_agent ILIKE '%Nuclei%'         THEN 'nuclei'
+      WHEN user_agent ILIKE '%Firefox/%'       THEN 'firefox'
+      WHEN user_agent ILIKE '%Chrome/%' OR user_agent ILIKE '%Edg/%' OR user_agent ILIKE '%Safari/%' THEN 'browser'
+      ELSE 'other'
+    END AS ua_family,
+    TRIM(COALESCE(ja4, '')) AS ja4_clean,
+    CASE
+      WHEN LENGTH(TRIM(COALESCE(ja4, ''))) = 36
+       AND SUBSTR(TRIM(COALESCE(ja4, '')), 11, 1) = '_'
+       AND SUBSTR(TRIM(COALESCE(ja4, '')), 24, 1) = '_'
+      THEN SUBSTR(TRIM(COALESCE(ja4, '')), 12)
+      ELSE NULL
+    END AS ja4_stack,
     CASE
       WHEN COALESCE(user_agent, '') RLIKE '(?i)(Chrome/|Firefox/|Safari/|Edg/)'
-       AND COALESCE(ja4, '') RLIKE '^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13i)'
+       AND NOT COALESCE(user_agent, '') RLIKE '(?i)(HeadlessChrome|Electron/|Playwright|Selenium|Cypress|;\\s*wv\\)|Googlebot|bingbot)'
+       AND TRIM(COALESCE(ja4, '')) RLIKE '^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13[di][0-9]{2}0[0-8])'
       THEN 1 ELSE 0
     END AS ua_stack_lie
   FROM security.web_http_logs
@@ -215,13 +237,13 @@ SELECT
   SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) AS err_reqs,
   COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) AS distinct_err_codes,
   COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) AS distinct_err_paths,
-  COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua <> '' THEN ua END) AS distinct_err_uas,
-  COUNT(DISTINCT CASE WHEN ja4 <> '' THEN ja4 END) AS distinct_ja4s,
+  COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua_family IS NOT NULL AND ua_family <> 'other' THEN ua_family END) AS distinct_err_ua_families,
+  COUNT(DISTINCT ja4_stack) AS distinct_ja4_stacks,
   SUM(ua_stack_lie) AS stack_impersonation_hits,
   CASE
     WHEN COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) >= 3
       OR (SUM(ua_stack_lie) >= 1 AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3)
-      OR (COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua <> '' THEN ua END) >= 5
+      OR (COUNT(DISTINCT CASE WHEN status_int >= 400 AND ua_family IS NOT NULL AND ua_family <> 'other' THEN ua_family END) >= 3
           AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
     THEN 'alert'
     ELSE 'hunt'

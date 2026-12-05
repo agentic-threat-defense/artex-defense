@@ -41,9 +41,9 @@
   * Track monotonic `i<3-6 digits>` tokens across *different* source IPs hitting the same target host/app within a 15-minute window (catches proxy-pool rotation when tokens appear in probe/canary/error paths; exclude static product/catalog IDs).
 * **Explicit Framework User-Agents & Exposed Operator Consoles (Low-FP Enrichment/Alert):**
   * Monitor inbound/outbound HTTP `User-Agent` for offensive ARTEX/fork strings (`norma/`, `artex-enrich/`, `Rex_Enrich`, `artex-readonly/`, `ARTEX-worker/`, `artex-selfupdate`, `artex-update-check` [`BaaRai/ARTEX`], `ArtexProbe`, `strix/`, and self-proclaimed `"authorized-security-research"` / `"authorized-exposure-audit"` strings). Do **not** alert on dual-use personal AI assistant UAs (such as `hermes-agent/`) standalone on the wire; hunt those via endpoint process-parent behavior (spawning offensive child tools) or headless-server Telegram C2 egress instead.
-  * Monitor internal/egress networks for unauthorized operator consoles (`:8787`, `:8788`, `:18800`, `:5001–5003`, `:8081`, `:8443`, `:8888`) and `/api/health` returning `"service":"artex"` or localized HTML `<title>` headers (EN/CN/KR/PT-BR/RU) — see [enterprise_intel_hunt_queries.md](../rules/intel_hunting/enterprise_intel_hunt_queries.md).
+  * Monitor internal/egress networks for unauthorized operator consoles (`:8787`, `:8788`, `:8790`, `:8890`, `:18800`, `:18899`, `:5001–5003`, `:8081`, `:8443`, `:8888`) and `/api/health` returning `"service":"artex"` or localized HTML `<title>` headers (EN/CN/KR/PT-BR/RU) — see [enterprise_intel_hunt_queries.md](../rules/intel_hunting/enterprise_intel_hunt_queries.md).
 * **JA4 / JA4H Behavioral Fingerprinting (Enrichment & Correlation — Do NOT Block Standalone):**
-  * **Browser-UA Impersonation (High Signal):** Flag requests claiming `Chrome/`, `Firefox/`, or `Edg/` (excluding `HeadlessChrome`, `Playwright`, `Selenium`, webviews `; wv)`, and health probes) paired with a non-browser `JA4` (`>=26` ciphers such as Linux OpenSSL 3.0 `31`-cipher `e8f1e7e78f70`, missing ALPN `00`, or TLS 1.2 fallback) **or** a stripped CLI `JA4H` (`<=05` headers + `lang=0000`).
+  * **Browser-UA Impersonation (High Signal):** Flag requests claiming `Chrome/`, `Firefox/`, or `Edg/` (excluding `HeadlessChrome`, `Playwright`, `Selenium`, webviews `; wv)`, and health probes) paired with a non-browser `JA4` (`>=26` ciphers such as Linux OpenSSL 3.0 `31`-cipher `e8f1e7e78f70`, extension count `<=8`, missing ALPN `00`, or TLS 1.2 fallback) **or** a stripped CLI `JA4H` (`<=05` headers regardless of `Accept-Language`, or `<=07` headers + `lang=0000`, excluding `OPTIONS`/`CONNECT`/`HEAD`).
   * **Raw-IP TLS (`t13i`, No SNI):** Prioritize hunting `t13i*` TLS handshakes (e.g., Python OpenSSL `t13i311000_e8f1e7e78f70_d41ae481755e`) hitting internet-facing web/VPN/API endpoints.
   * **Single-JA4 Proxy Collapse:** Alert when a single external IP presents `>=3` distinct `User-Agent`/`JA4H` profiles (e.g., `curl`, Python, spoofed Chrome) all sharing **one identical TLS `JA4`** within 10 minutes.
   * **Malformed / Truncated LLM-Improvised Browser UAs (No `JA4` Required):** Alert when a single source IP emits `>=2` distinct syntactically broken browser UAs that real browsers never generate—such as bare `Chrome`/`Chrome/120`, `Mozilla/5.0 Gecko`, `Mozilla/5.0 Chrome/124.0`, bare OS parens (`Mozilla/5.0 (X11; Linux)`), 2-part `Chrome/124.0` instead of 4-part `Chrome/124.0.0.0`, `AppleWebKit/537.36 Chrome/` missing `(KHTML, like Gecko)`, or truncated `Mozilla/5.0 (compatible; Googlebot)`—which routinely appear when autonomous agents improvise `curl -A` headers across parallel intents (`malformed_llm_browser_ua_cluster`).
@@ -139,7 +139,8 @@ WAFLogs
 | where TimeGenerated > ago(7d)
 | where UserAgent matches regex @"(Chrome|Firefox|Edg)/(9[0-9]|1[0-9]{2})"
 | where not(UserAgent matches regex @"(?i)(HeadlessChrome|Playwright|Selenium|Cypress|Electron/|;\s*wv\)|Googlebot|bingbot)")
-| where JA4 matches regex @"^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13i)"
+| where not(RequestUri matches regex @"(?i)^/(healthz?|readyz?|livez?|metrics|status|ping)/?$")
+| where JA4 matches regex @"^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13[di][0-9]{2}0[0-8])"
 | summarize Requests=count(), DistinctPaths=dcount(RequestUri), Error4xx=countif(HttpStatus between (400 .. 499)),
             SamplePaths=make_set(RequestUri, 10), JA4s=make_set(JA4, 5), UAs=make_set(UserAgent, 3)
             by ClientIP, Hostname
@@ -176,7 +177,8 @@ AuditLogs
 // Compressed endpoint discovery & tri-cloud CLI burst (>= 5 unique discovery commands in 30s)
 DeviceProcessEvents
 | where Timestamp > ago(24h)
-| where ProcessCommandLine matches regex @"(?i)(?:\b(?:whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|ps\s+(?:aux|-ef)|nltest|net\s+localgroup|aws\s+sts|az\s+account|gcloud\s+(?:auth|iam|secrets)|kubectl\s+get|sc\s+query|tasklist|get-service)\b|/etc/passwd)"
+| where FileName in~ ("whoami", "whoami.exe", "id", "uname", "hostname", "hostname.exe", "ipconfig.exe", "ifconfig", "ip", "ss", "netstat", "netstat.exe", "ps", "nltest.exe", "net.exe", "net1.exe", "aws", "aws.exe", "az", "gcloud", "kubectl", "sc.exe", "tasklist.exe", "sh", "bash", "cmd.exe", "powershell.exe", "pwsh.exe")
+| where ProcessCommandLine matches regex @"(?i)(?:\b(?:whoami|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|ps\s+(?:aux|-ef)|nltest|net\s+localgroup|aws\s+sts|az\s+account|gcloud\s+(?:auth|iam|secrets)|kubectl\s+get|sc\s+query|tasklist|get-service)\b|(?:^|[;&|]\s*|-c\s+[""']?)\bid(?:\s*[""']?\s*$|\s*[;&|]|\s+-[a-zA-Z])|/etc/passwd)"
 | summarize CmdCount=count(), UniqueCmds=dcount(ProcessCommandLine), SampleCmds=make_set(ProcessCommandLine, 10)
             by DeviceName, AccountName, bin(Timestamp, 30s)
 | where UniqueCmds >= 5
@@ -186,19 +188,22 @@ DeviceProcessEvents
 ### 5.4 CrowdStrike Falcon (LogScale CQL) — Web-Parent Shell Spawn & Compressed Recon Burst
 
 ```cql
-// A. Web/app daemon spawning interactive shell — Least-Frequency-of-Occurrence (LFO) fleet hunt
+// A. Web/app daemon spawning interactive shell with post-exploit/RCE args — LFO fleet hunt
+//    (Full production exclusions in rules/queries/crowdstrike_logscale_cql.cql T2-C)
 #event_simpleName=ProcessRollup2
 | ImageFileName=/[\/\\](cmd\.exe|powershell\.exe|pwsh(\.exe)?|sh|bash)$/i
-| (ParentBaseFileName=/^(w3wp\.exe|nginx(\.exe)?|httpd(\.exe)?|apache2|php-fpm|restjavad|tomcat(\.exe)?|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger)$/i)
-  OR (ParentBaseFileName=/^(java(\.exe)?|node(\.exe)?|ruby(\.exe)?)$/i AND
-      CommandLine=/(whoami|\bid\b|nltest|sc\s+query|invoke-webrequest|-enc(?:odedcommand)?\s|base64|\/dev\/tcp|\bnc\s)/i)
+| ParentBaseFileName=/^(w3wp\.exe|nginx(\.exe)?|httpd(\.exe)?|apache[\d.]*(\.exe)?|php-fpm[\d.]*(\.exe)?|php-cgi[\d.]*(\.exe)?|restjavad|tomcat[\d.]*(\.exe)?|sqlservr\.exe|puma|unicorn(_rails)?|passenger|java(\.exe)?|node(\.exe)?|bun(\.exe)?|deno(\.exe)?|php(\.exe)?|ruby(\.exe)?)$/i
+| (CommandLine=/(?i)(\bwhoami\b|\bnltest\b|\bsc(\.exe)?\s+query\b|\binvoke-webrequest\b|-enc(?:odedcommand)?\s|\bbase64\b|\/dev\/tcp\/|\b(?:nc|ncat|socat)\s|\b(?:curl|wget)\s)/
+   OR CommandLine=/(?:^|[;&|]\s*|-c\s+["']?)\bid(?:\s*["']?\s*$|\s*[;&|]|\s+-[a-zA-Z])/)
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine],
           function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
 
-// B. Compressed recon burst (>= 5 unique discovery/cloud commands within 30s)
+// B. Compressed recon burst (>= 5 unique discovery/cloud commands within 30s — binary pre-filtered)
 #event_simpleName=ProcessRollup2
-| CommandLine=/(?i)(\b(whoami|id|uname|hostname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|ps\s+(?:aux|-ef)|nltest|net\s+localgroup|aws\s+sts|az\s+account|gcloud\s+(?:auth|iam|secrets)|kubectl\s+get|sc\s+query|tasklist|get-service)\b|\/etc\/passwd)/
+| ImageFileName=/[\/\\](whoami(\.exe)?|id|ipconfig\.exe|ifconfig|ip|ss|netstat(\.exe)?|nltest\.exe|net1?\.exe|aws(\.exe)?|az|gcloud|kubectl|sc\.exe|tasklist\.exe|sh|bash|cmd\.exe|powershell\.exe|pwsh(\.exe)?)$/i
+| (CommandLine=/(?i)(\b(whoami|ipconfig|ifconfig|ip\s+(?:a|addr|route)|ss\s+-|netstat|nltest|net\s+localgroup|aws\s+sts|az\s+account|gcloud\s+(?:auth|iam|secrets)|kubectl\s+get|sc\s+query|tasklist|get-service)\b|\/etc\/passwd)/
+   OR CommandLine=/(?:^|[;&|]\s*|-c\s+["']?)\bid(?:\s*["']?\s*$|\s*[;&|]|\s+-[a-zA-Z])/)
 | bucket(span=30s, field=[aid, ComputerName], function=[count(as=cmd_count), count(field=CommandLine, distinct=true, as=unique_cmds), collect([CommandLine], limit=10)])
 | unique_cmds >= 5
 | sort(unique_cmds, order=desc)

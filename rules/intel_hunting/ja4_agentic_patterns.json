@@ -52,7 +52,7 @@
       "stack": "Go net/http (HTTP/2 enabled, PQ keyshare, SNI)",
       "client_hello_bytes": 1494,
       "blocklist_safe": false,
-      "notes": "Demonstrates JA4_a/JA4_b drift from Go 1.22 (14->13 ciphers) while JA4_c (e7c285222651) remains invariant. Pair with JA4H when browser UA is spoofed."
+      "notes": "Demonstrates JA4_a/JA4_b drift from Go 1.22 (14->13 ciphers) while JA4_c (e7c285222651) remains invariant. Go 1.23 introduced experimental X25519Kyber768Draft00 and Go 1.24 finalized NIST X25519MLKEM768 (identical keyshare byte length and wire JA4). Pair with JA4H when browser UA is spoofed."
     },
     {
       "id": "go_1_23_1_24_http1_no_alpn_sni",
@@ -133,7 +133,7 @@
       "id": "python_3_14_openssl_3_6_urllib_sni",
       "fingerprint_type": "ja4",
       "value": "t13d171200_ab0a1bf427ad_ecd0401ec68b",
-      "runtime": "Python 3.14.8 / OpenSSL 3.6.5",
+      "runtime": "Python 3.14.8 / OpenSSL 3.6.5 (Arch Linux rolling)",
       "stack": "Python urllib / ssl (SNI)",
       "blocklist_safe": false,
       "notes": "Demonstrates OpenSSL 3.0->3.6 cipher-list drift (31->17); missing ALPN (00) remains a reliable non-browser structural cue."
@@ -142,7 +142,7 @@
       "id": "curl_8_23_openssl_3_6_sni",
       "fingerprint_type": "ja4",
       "value": "t13d3013h2_1d37bd780c83_8537cf56674e",
-      "runtime": "curl 8.23.0 / OpenSSL 3.6.5",
+      "runtime": "curl 8.23.0 / OpenSSL 3.6.5 (Arch Linux rolling)",
       "stack": "libcurl HTTP/2 (SNI)",
       "blocklist_safe": false,
       "notes": "Bloated OpenSSL cipher list (30 ciphers >= 26) impossible for modern Chrome/Firefox/Edge."
@@ -151,7 +151,7 @@
       "id": "curl_8_23_openssl_3_6_raw_ip",
       "fingerprint_type": "ja4",
       "value": "t13i3012h2_1d37bd780c83_8537cf56674e",
-      "runtime": "curl 8.23.0 / OpenSSL 3.6.5",
+      "runtime": "curl 8.23.0 / OpenSSL 3.6.5 (Arch Linux rolling)",
       "stack": "libcurl HTTP/2 (raw IP / no SNI)",
       "blocklist_safe": false,
       "notes": "Raw-IP TLS (t13i) + 30 ciphers."
@@ -218,9 +218,9 @@
     {
       "id": "browser_ua_vs_stripped_cli_ja4h",
       "signal_type": "ja4h_impersonation",
-      "description": "Modern Chrome/Firefox/Edge 90+ User-Agent paired with stripped CLI HTTP headers (<=5 headers and lang=0000; excluding OPTIONS op* and CONNECT co*).",
-      "ja4h_regex": "^(?!op|co)[a-z]{2}[0-9]{2}[cn][rn]0[0-5]0000_",
-      "caveat": "Survives L7 TLS-terminating reverse proxies; exclude health/metrics endpoints. Note: uses PCRE negative lookahead (valid in Python re / Splunk PCRE); for RE2/LogScale/Go engines, match ^[a-z]{2}[0-9]{2}[cn][rn]0[0-5]0000_ and exclude prefixes op/co separately."
+      "description": "Modern Chrome/Firefox/Edge 90+ User-Agent paired with stripped CLI HTTP headers (<=5 headers regardless of Accept-Language, or 6-7 cookie/referer-free headers with lang=0000; excluding OPTIONS op*, CONNECT co*, and HEAD he*).",
+      "ja4h_regex": "^(?!op|co|he)[a-z]{2}[0-9]{2}(?:[cn][rn]0[0-5][a-z0-9]{4}|nn0[67]0000)_",
+      "caveat": "Survives L7 TLS-terminating reverse proxies; exclude health/metrics endpoints. Note: uses PCRE negative lookahead (valid in Python re / Splunk PCRE); for RE2/LogScale/Go engines, match ^[a-z]{2}[0-9]{2}(?:[cn][rn]0[0-5][a-z0-9]{4}|nn0[67]0000)_ and exclude prefixes op/co/he separately."
     },
     {
       "id": "raw_ip_tls_no_sni",
@@ -232,14 +232,14 @@
     {
       "id": "ja4_client_stack_whiplash",
       "signal_type": "behavioral_whiplash",
-      "description": "Single source IP emits >=3 distinct JA4 or JA4H stacks against the same target with a single spoofed UA, >=3 non-asset 4xx errors, or >=2 edge auth failures (proxy-OFF mode).",
-      "caveat": "Require error/spoofed-UA corroboration to prevent false positives on corporate NAT gateways."
+      "description": "Single source IP emits >=3 distinct normalized (JA4_b, JA4_c) TLS stacks (SUBSTR(ja4, 12) / ja4[11:]) or >=3 JA4H stacks against the same target with a single spoofed UA, >=3 non-asset 4xx errors, or >=2 edge auth failures (proxy-OFF mode).",
+      "caveat": "Normalize JA4 to (JA4_b, JA4_c) so SNI/ALPN/TLS-version shifts of one library do not inflate counts; require error/spoofed-UA corroboration to prevent false positives on corporate NAT gateways."
     },
     {
       "id": "ja4_proxy_collapse_multi_ua",
       "signal_type": "behavioral_proxy_collapse",
-      "description": "Single source IP emits exactly 1 constant JA4 while rotating >=3 distinct client UA families (curl, python, browser, etc.) during non-asset 4xx/edge probing (ARTEX Go recording-proxy ON mode).",
-      "caveat": "Exclude corporate SWGs using browser-version grouping rather than raw UA strings."
+      "description": "Single source IP emits exactly 1 constant normalized (JA4_b, JA4_c) TLS stack (SUBSTR(ja4, 12) / ja4[11:]) while rotating >=3 distinct client UA families (curl, python, browser, etc.) during non-asset 4xx/edge probing (ARTEX Go recording-proxy ON mode).",
+      "caveat": "Normalize JA4 to (JA4_b, JA4_c) so Go proxy domain/IP or HTTP/1.1 vs HTTP/2 toggles stay collapsed to 1 stack; exclude corporate SWGs using bounded browser-version grouping rather than raw UA strings."
     },
     {
       "id": "self_signed_console_ja4x_ja4s",

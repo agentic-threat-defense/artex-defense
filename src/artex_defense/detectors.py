@@ -1353,16 +1353,26 @@ def _is_non_browser_ja4(ja4: str) -> str:
     return ""
 
 
+def _ja4_stack_key(ja4: str) -> str:
+    """Normalize FoxIO `ja4` to its `(JA4_b, JA4_c)` stack suffix so SNI/ALPN/TLS-ver shifts do not split counts."""
+    s = ja4.strip().lower()
+    if len(s) == 36 and s[10] == "_" and s[23] == "_":
+        return s[11:]
+    return s
+
+
 def _is_non_browser_ja4h(ja4h: str) -> str:
     """Return a concise mismatch tag if FoxIO `ja4h` is a stripped CLI/script HTTP stack, else ''."""
     m = _JA4H_A_RE.match(ja4h.strip().lower())
     if not m:
         return ""
-    m2, _ver, _cf, _rf, hc_s, lang = m.groups()
-    if m2 in {"op", "co"}:  # Skip CORS OPTIONS preflights & corporate proxy HTTP CONNECT tunnels
+    m2, _ver, cf, rf, hc_s, lang = m.groups()
+    if m2 in {"op", "co", "he"}:  # Skip CORS OPTIONS, proxy CONNECT, and stripped HEAD health probes
         return ""
     hc = int(hc_s)
-    if lang == "0000" and hc <= 5:
+    if hc <= 5:
+        return f"stripped_http_hdrs_{hc}" + ("_nolang" if lang == "0000" else "")
+    if hc <= 7 and lang == "0000" and cf == "n" and rf == "n":
         return f"stripped_http_hdrs_{hc}_nolang"
     return ""
 
@@ -2616,9 +2626,9 @@ def _inspect_window_signals(
             if (status in {200, 201, 202, 204, 401, 405}) or ev_method in {"POST", "PUT", "PATCH"}:
                 saw_ai_mcp_live_engagement = True
 
-        # FoxIO JA4 / JA4H stack whiplash tracking
+        # FoxIO JA4 / JA4H stack whiplash tracking (normalized to JA4_b_JA4_c stack suffix)
         if ev.get("ja4"):
-            ja4_fingerprints.add(ev["ja4"])
+            ja4_fingerprints.add(_ja4_stack_key(str(ev["ja4"])))
         if ev.get("ja4h"):
             ja4h_fingerprints.add(ev["ja4h"])
 

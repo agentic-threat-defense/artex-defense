@@ -21,6 +21,7 @@
 index=web OR index=proxy OR index=waf
 | where match(uri_path, "(?i)^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup)(/|$)")
    OR match(_raw, "(?i)(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i\\d{1,8}|zz-i\\d{2,8}-|(?<![a-z0-9])i\\d{2,8}canary|artex\\.ops@|artex[-_]i\\d{2,8}\\b|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK)")
+| eval dest_host=coalesce(dest_host, http_host, dest, host, "unknown")
 | stats count min(_time) as first_seen max(_time) as last_seen
         values(uri_path) as canary_paths values(http_user_agent) as uas
         values(ja4) as ja4s values(status) as statuses
@@ -37,10 +38,10 @@ index=web OR index=proxy OR index=waf
 # ------------------------------------------------------------------------------
 index=aws sourcetype=aws:cloudtrail
 | where isnotnull(sourceIPAddress)
-  AND NOT match(sourceIPAddress, "^(10\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|192\\.168\\.|127\\.|AWS Internal|.*\\.amazonaws\\.com$)")
-| eval principal_arn=coalesce('userIdentity.arn', 'userIdentity.sessionContext.sessionIssuer.arn', 'userIdentity.principalId')
+  AND NOT match(sourceIPAddress, "(?i)^(10\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|192\\.168\\.|127\\.|AWS Internal|.*\\.amazonaws\\.com$)")
+| eval principal_arn=coalesce('userIdentity.arn', 'userIdentity.sessionContext.sessionIssuer.arn', 'userIdentity.principalId', "unknown")
 | eval is_ec2_role=if(match(principal_arn, "(?i):assumed-role/[^/]+/i-[0-9a-f]{8,17}$"), 1, 0)
-| eval is_sensitive_api=if(match(eventName, "(?i)^(GetSecretValue|GetParameter|GetParameters|SendCommand|DescribeInstanceAttribute|CreateAccessKey|AttachRolePolicy|AttachUserPolicy|PutRolePolicy|UpdateAssumeRolePolicy|CreateKeyPair|RunInstances)$"), 1, 0)
+| eval is_sensitive_api=if(match(eventName, "(?i)^(GetSecretValue|GetParameter|GetParameters|GetParametersByPath|FilterLogEvents|SendCommand|DescribeInstanceAttribute|CreateAccessKey|AttachRolePolicy|AttachUserPolicy|PutRolePolicy|UpdateAssumeRolePolicy|CreateKeyPair|RunInstances)$"), 1, 0)
 | bucket _time span=15m
 | stats dc(principal_arn) as distinct_identities
         values(principal_arn) as identities
@@ -68,29 +69,32 @@ index=aws sourcetype=aws:cloudtrail
 #    Allowlist your verified IaC / CSPM role ARNs (Terraform, AWS Config, etc.).
 # ------------------------------------------------------------------------------
 index=aws sourcetype=aws:cloudtrail
-| eval principal_arn=coalesce('userIdentity.arn', 'userIdentity.principalId')
+| eval sourceIPAddress=coalesce(sourceIPAddress, "unknown")
+| eval principal_arn=coalesce('userIdentity.arn', 'userIdentity.principalId', "unknown")
 | eval access_key=coalesce('userIdentity.accessKeyId', "")
 | eval has_session_ctx=if(isnotnull('userIdentity.sessionContext.attributes.creationDate'), 1, 0)
 | eval is_console_ui=if(
     eventName="ConsoleLogin"
     OR (
-      match(userAgent, "(?i)(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/jakarta)")
+      match(userAgent, "(?i)(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/(jakarta|netty)|awsconsole|aws console)")
       AND has_session_ctx=1
       AND NOT match(access_key, "^AKIA")
     ),
     1, 0
   )
 | where is_console_ui=0
-  AND NOT match(principal_arn, "(?i)(terraform|cloudformation|aws-config|AWSConfig-Describe|SecurityMonkey|Cloudsploit)")
-| eval is_authz_denied=if(match(coalesce(errorCode, ""), "(?i)(AccessDenied|UnauthorizedOperation|Forbidden|PermissionDenied|NotAuthorized)"), 1, 0)
+  AND NOT match(sourceIPAddress, "(?i)^(AWS Internal|.*\\.amazonaws\\.com)$")
+  AND NOT match(principal_arn, "(?i)(terraform|atlantis|spacelift|github-actions|gitlab-ci|cloudformation|aws-config|AWSConfig-Describe|cloudcustodian|SecurityMonkey|Cloudsploit|datadog|wiz|orca|prisma|cspm)")
+| eval is_authz_denied=if(match(coalesce(errorCode, ""), "(?i)(Client\\.DryRunOperation|AccessDenied|UnauthorizedOperation|Forbidden|PermissionDenied|NotAuthorized)"), 1, 0)
 | eval is_high_val_svc=if(match(eventSource, "(?i)^(iam|sts|secretsmanager|ssm|kms|ec2|s3|lambda|cloudtrail)\\.amazonaws\\.com$"), 1, 0)
+| eval raw_ts=_time
 | bucket _time span=2m
 | stats count as api_calls
         dc(eventSource) as distinct_services
         sum(is_high_val_svc) as high_val_calls
         sum(is_authz_denied) as authz_denials
         dc(eval(if(is_authz_denied=1, eventName, null()))) as distinct_denied_apis
-        min(_time) as first_ts max(_time) as last_ts
+        min(raw_ts) as first_ts max(raw_ts) as last_ts
         values(eventSource) as services
         values(userAgent) as uas
         by _time, sourceIPAddress, principal_arn
@@ -111,13 +115,14 @@ index=endpoint OR index=linux OR index=sysmon
 | eval parent_lc=lower(coalesce(parent_process_name, ParentImage, ppid_comm, ""))
 | eval proc_lc=lower(coalesce(process_name, Image, comm, ""))
 | eval cmd_str=coalesce(process_command_line, CommandLine, cmdline, "")
+| eval user=coalesce(user, User, user_name, uid, "unknown")
 | eval volatile_suid=if(
     match(cmd_str, "(?i)(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)"),
     1, 0
   )
 | eval web_parent_shell=if(
-    match(parent_lc, "(nginx|apache2?|httpd|tomcat|w3wp\\.exe|php-fpm[0-9.]*|php-cgi[0-9.]*|puma|unicorn|passenger|ruby|node|bun|deno|php|java)$")
-    AND match(proc_lc, "(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh\\.exe)$")
+    match(parent_lc, "(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$")
+    AND match(proc_lc, "(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh(\\.exe)?)$")
     AND NOT match(cmd_str, "(?i)(--version|--help|logrotate|certbot|healthcheck)"),
     1, 0
   )
@@ -134,16 +139,30 @@ index=endpoint OR index=linux OR index=sysmon
 # 5. Web Error-Class Calibration + Supporting JA4 / UA Impersonation Enrichment
 #    Primary behavioral trigger: >=3 distinct non-asset HTTP error classes
 #    (400/404/405/415/422/500) in 5 minutes (catches Playwright/Chromium too!).
-#    Supporting signals (`ja4_non_browser`, `ua_claims_browser`, `ua_churn`):
+#    Supporting signals (`ja4_non_browser`, `ua_claims_browser`, `ua_family`):
 #    elevate risk to `alert` when combined with behavioral errors; never page
-#    on JA4 or User-Agent alone.
+#    on JA4 or User-Agent alone. Normalizes JA4 to `(JA4_b, JA4_c)` stack keys.
 # ------------------------------------------------------------------------------
 index=web OR index=proxy OR index=waf
 | where NOT match(uri_path, "(?i)(/favicon\\.ico|/robots\\.txt|\\.(png|jpe?g|gif|svg|ico|css|css\\.map|js|woff2?|ttf|eot))$")
 | eval is_err=if(tonumber(status) >= 400, 1, 0)
 | eval is_fault=if(match(tostring(status), "^(405|415|422|500)$"), 1, 0)
-| eval ua_claims_browser=if(match(coalesce(http_user_agent, ""), "(?i)(Chrome/|Firefox/|Safari/|Edg/)"), 1, 0)
-| eval ja4_non_browser=if(match(coalesce(ja4, ""), "^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13i)"), 1, 0)
+| eval ua_str=coalesce(http_user_agent, "")
+| eval ua_claims_browser=if(match(ua_str, "(?i)(Chrome/|Firefox/|Safari/|Edg/)") AND NOT match(ua_str, "(?i)(HeadlessChrome|Electron/|Playwright|Selenium|Cypress|;\\s*wv\\)|Googlebot|bingbot)"), 1, 0)
+| eval ua_family=case(
+    ua_str="", null(),
+    match(ua_str, "(?i)curl/"), "curl",
+    match(ua_str, "(?i)python"), "python",
+    match(ua_str, "(?i)httpx"), "httpx",
+    match(ua_str, "(?i)Go-http"), "go",
+    match(ua_str, "(?i)Nuclei"), "nuclei",
+    match(ua_str, "(?i)Firefox/"), "firefox",
+    match(ua_str, "(?i)(Chrome/|Edg/|Safari/)"), "browser",
+    true(), "other"
+  )
+| eval ja4_clean=trim(coalesce(ja4, ""))
+| eval ja4_stack=if(len(ja4_clean)=36 AND substr(ja4_clean, 11, 1)="_" AND substr(ja4_clean, 24, 1)="_", substr(ja4_clean, 12), null())
+| eval ja4_non_browser=if(match(ja4_clean, "^(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13[di][0-9]{2}0[0-8])"), 1, 0)
 | eval ua_stack_lie=if(ua_claims_browser=1 AND ja4_non_browser=1, 1, 0)
 | bucket _time span=5m
 | stats count as total_reqs
@@ -151,17 +170,17 @@ index=web OR index=proxy OR index=waf
         dc(eval(if(is_err=1, status, null()))) as distinct_err_codes
         sum(is_fault) as fault_reqs
         dc(eval(if(is_err=1, uri_path, null()))) as distinct_err_paths
-        dc(eval(if(is_err=1, http_user_agent, null()))) as distinct_err_uas
-        dc(ja4) as distinct_ja4s
+        dc(eval(if(is_err=1 AND ua_family!="other", ua_family, null()))) as distinct_err_ua_families
+        dc(ja4_stack) as distinct_ja4_stacks
         sum(ua_stack_lie) as stack_impersonation_hits
         values(status) as status_codes
-        values(ja4) as ja4_list
+        values(ja4_clean) as ja4_list
         by _time, src_ip
 | where (distinct_err_codes >= 3 AND err_reqs >= 3 AND distinct_err_paths >= 2)
    OR (fault_reqs >= 1 AND distinct_err_codes >= 2 AND err_reqs >= 3 AND distinct_err_paths >= 2)
    OR (stack_impersonation_hits >= 1 AND err_reqs >= 3 AND distinct_err_paths >= 2)
 | eval tier=if(
-    (distinct_err_codes >= 3) OR (stack_impersonation_hits >= 1 AND err_reqs >= 3) OR (distinct_err_uas >= 5 AND distinct_err_paths >= 2),
+    (distinct_err_codes >= 3) OR (stack_impersonation_hits >= 1 AND err_reqs >= 3) OR (distinct_err_ua_families >= 3 AND distinct_err_paths >= 2),
     "alert", "hunt"
   )
 | sort -distinct_err_codes, -stack_impersonation_hits, -err_reqs

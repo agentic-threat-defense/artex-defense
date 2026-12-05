@@ -1,6 +1,6 @@
 # ARTEX & Autonomous Agentic Threats — Production Schema Adaptation Pack
 
-> **Purpose:** 100% open-source, schema-parameterized detection blueprint built from public threat intelligence (Unit 42, FBI/IC3, CrowdStrike, Microsoft, Google GTIG, Elastic, ThreatDefence, Theori AIPT, Hunt.io, GreyNoise, `@BushidoToken`, CERT NetSA IPFIX/YAF) and validated against blind out-of-distribution chaos tests (`0/13` benign FPs, `13/13` attacks caught across Rounds 1 & 2).
+> **Purpose:** 100% open-source, schema-parameterized detection blueprint built from public threat intelligence (Unit 42, FBI/IC3, CrowdStrike, Microsoft, Google GTIG, Elastic, ThreatDefence, Theori AIPT, Hunt.io, GreyNoise, `@BushidoToken`, CERT NetSA IPFIX/YAF) and validated against blind out-of-distribution chaos tests (`0/18` benign FPs, `18/18` attacks caught across Rounds 1–3; plus the `615,169`-event real-world benchmark in [real_world_benign_benchmark.md](real_world_benign_benchmark.md)).
 >
 > **Production Adaptation Note:** These blueprints use standard IANA/CERT IPFIX (`YAF` / `super_mediator`), ECS, and SIEM field placeholders. Further testing, schema alignment, and threshold tuning will be required for live or custom environments before promoting detections from shadow mode to alerting.
 
@@ -97,29 +97,40 @@ SELECT
   <BYTES_OUT> AS bytes_out,
   <BYTES_IN> AS bytes_in
 FROM <DEFAULT_IPFIX_TABLE>
-WHERE (<APP_LABEL> IN (80, 443) AND <DST_PORT> IN (8787, 8788, 8790, 8890))
+WHERE (
+    <APP_LABEL> IN (80, 443)
+    AND <DST_PORT> IN (8787, 8788, 8790, 8890, 18899)
+    AND NOT (<DST_IP> RLIKE '^(10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)')
+  )
    OR (substring(<JA4>, 4, 1) = 'i' AND <DST_PORT> = 443 AND <BYTES_OUT> >= 12000)
 ORDER BY ts DESC;
 ```
 
 ### Hunt 3 — NAT-Safe `JA4` / `JA4H` Client Stack Whiplash (Spoofed UA or Error/Edge Corroboration)
-*Prevents false positives on shared corporate NAT gateways by requiring either identical spoofed User-Agent across `>=3` distinct TLS/HTTP client stacks OR `>=3` `4xx` errors / edge VPN URIs.*
+*Prevents false positives on shared corporate NAT gateways and single-browser SPAs by normalizing `JA4` to `(JA4_b, JA4_c)` stack suffixes (`split(...)[1] || '_' || split(...)[2]`), grouping on `COALESCE(NULLIF(<SNI_OR_HOST>, ''), <DST_IP>)`, and requiring `>=2` distinct UAs + `>=3` non-asset `4xx` errors whenever triggering on `JA4H`.*
 ```sql
 SELECT
   <SRC_IP> AS src_ip,
-  <SNI_OR_HOST> AS target_host,
+  COALESCE(NULLIF(TRIM(<SNI_OR_HOST>), ''), <DST_IP>) AS dst_target,
   COUNT(*) AS reqs,
-  COUNT(DISTINCT <JA4>) AS distinct_ja4,
-  COUNT(DISTINCT split(<JA4>, '_')[0] || '_' || split(<JA4>, '_')[1]) AS distinct_ja4_ab,
-  COUNT(DISTINCT <JA4H>) AS distinct_ja4h,
-  COUNT(DISTINCT <UA>) AS distinct_uas,
-  SUM(CASE WHEN <STATUS> >= 400 THEN 1 ELSE 0 END) AS err_4xx_5xx
+  COUNT(DISTINCT CASE
+    WHEN size(split(trim(<JA4>), '_')) = 3
+      THEN split(trim(<JA4>), '_')[1] || '_' || split(trim(<JA4>), '_')[2]
+    ELSE NULL
+  END) AS distinct_ja4_stacks,
+  COUNT(DISTINCT NULLIF(TRIM(<JA4H>), '')) AS distinct_ja4h,
+  COUNT(DISTINCT NULLIF(TRIM(<UA>), '')) AS distinct_uas,
+  SUM(CASE
+    WHEN <STATUS> >= 400
+     AND COALESCE(LOWER(<HTTP_PATH>), '') NOT RLIKE '(/favicon\\.ico|/robots\\.txt|\\.(png|jpe?g|gif|svg|ico|css|js|woff2?|ttf|eot))$'
+    THEN 1 ELSE 0
+  END) AS non_asset_4xx
 FROM <HTTP_SSL_JOINED_TABLE>
-WHERE <SRC_IP> NOT IN (SELECT ip FROM <AUTHORIZED_SCANNER_ALLOWLIST>)
-GROUP BY <SRC_IP>, <SNI_OR_HOST>, window(<TS_COL>, '10 minutes')
-HAVING (distinct_ja4_ab >= 3 OR distinct_ja4h >= 3)
-   AND (distinct_uas <= 1 OR err_4xx_5xx >= 3)
-ORDER BY distinct_ja4_ab DESC, err_4xx_5xx DESC;
+WHERE <SRC_IP> NOT IN (SELECT ip FROM <AUTHORIZED_SCANNER_ALLOWLIST> WHERE ip IS NOT NULL)
+GROUP BY <SRC_IP>, COALESCE(NULLIF(TRIM(<SNI_OR_HOST>), ''), <DST_IP>), window(<TS_COL>, '10 minutes')
+HAVING (distinct_ja4_stacks >= 3 AND (distinct_uas <= 1 OR non_asset_4xx >= 3))
+    OR (distinct_ja4h >= 3 AND distinct_uas >= 2 AND non_asset_4xx >= 3)
+ORDER BY distinct_ja4_stacks DESC, non_asset_4xx DESC;
 ```
 
 ### Hunt 4 — `JA4X_c` + `JA4S` + Team Cymru ASN Infrastructure Clustering (Eliminating `a`/`b` Collisions)

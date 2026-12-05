@@ -38,22 +38,22 @@ export {
 
     # High-confidence ARTEX / BLOODALCHEMY relay & C2 domains — NEVER suppressed by approved_llm_sources
     const malicious_llm_relay_suffixes: pattern =
-        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)$/i &redef;
+        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)\.?$/i &redef;
 
     # Commercial LLM APIs (scoped via approved_llm_sources so Server/DMZ tiers alert while workstations are quiet)
     const commercial_llm_api_suffixes: pattern =
-        /(^|\.)(api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|open\.bigmodel\.cn|api\.x\.ai|api\.moonshot\.cn|api\.moonshot\.ai|api\.siliconflow\.cn|openrouter\.ai|generativelanguage\.googleapis\.com|api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|dashscope\.aliyuncs\.com|ark\.cn-beijing\.volces\.com)$/i &redef;
+        /(^|\.)(api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|open\.bigmodel\.cn|api\.x\.ai|api\.moonshot\.cn|api\.moonshot\.ai|api\.siliconflow\.cn|openrouter\.ai|generativelanguage\.googleapis\.com|api\.groq\.com|api\.together\.xyz|api\.fireworks\.ai|dashscope\.aliyuncs\.com|ark\.cn-beijing\.volces\.com)\.?$/i &redef;
 
     const webhook_exfil_suffixes: pattern =
-        /(^|\.)(webhook\.site|oast\.(live|fun|me|pro|site|online)|interact\.sh|dnslog\.cn)$/i &redef;
+        /(^|\.)(webhook\.site|oast\.(live|fun|me|pro|site|online)|interact\.sh|dnslog\.cn)\.?$/i &redef;
 
     # IMDS-only wildcard IP-reflecting DNS (zero dev k3s/Rancher FPs while catching 169-254-* / a9fea9fe SSRF evasion)
     const imds_wildcard_dns_pattern: pattern =
-        /(^|[.\-])(169[.\-]254[.\-](169[.\-]254|170[.\-]2)|a9fea9fe)\.(sslip\.io|nip\.io|xip\.io|traefik\.me)$/i &redef;
+        /(^|[.\-])(169[.\-]254[.\-](169[.\-]254|170[.\-]2)|a9fea9fe)\.(sslip\.io|nip\.io|xip\.io|traefik\.me)\.?$/i &redef;
 
     # High-confidence ARTEX / BLOODALCHEMY / RedAmon / Xalgorix / Pentest Swarm AI control-plane & canary URIs
     const controlplane_uri_pattern: pattern =
-        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|zz_no_such_user|zzq\.nonexistent|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
+        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|\/_i[0-9]{2,6}_probe|(^|[\/_\-])i[0-9]{2,6}-probe($|[\/?&#])|zz_no_such_user|zzq\.nonexistent|precheck\.not-a-user|zzzrandom|zz-no-such-key|zz-notexist-|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|artex\.ops@|artex_control_marker|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
 
     # Tightened to avoid FP hits on benign strings ("normal", "smartex") or standalone QA HeadlessChrome
     const agentic_ua_pattern: pattern =
@@ -258,11 +258,14 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
     if ( ! is_py_req && ! is_browser )
         return;
 
-    # Skip Go's fixed-position Connection: close (pos 3) and Content-Length / Transfer-Encoding (pos 3 or 4)
+    # Skip Go's fixed-position framing headers emitted before Header.WriteSubset():
+    # Go net/http Request.write() writes Content-Length/Transfer-Encoding and Connection: close
+    # (in either order across Go versions/transports) immediately after User-Agent.
     local idx: count = 3;
-    if ( idx <= n && idx in hlist && hlist[idx]$name == "CONNECTION" && to_lower(hlist[idx]$value) == "close" )
-        ++idx;
-    if ( idx <= n && idx in hlist && (hlist[idx]$name == "CONTENT-LENGTH" || hlist[idx]$name == "TRANSFER-ENCODING") )
+    while ( idx <= n && idx in hlist &&
+            (hlist[idx]$name == "CONTENT-LENGTH" ||
+             hlist[idx]$name == "TRANSFER-ENCODING" ||
+             (hlist[idx]$name == "CONNECTION" && to_lower(hlist[idx]$value) == "close")) )
         ++idx;
 
     local prev_key = "";

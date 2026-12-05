@@ -30,7 +30,7 @@ flowchart TD
 
 ## 2. Five Reasons Static JA4 Blocklists Break in Production
 
-1. **Compiler & TLS Library Drift (Measured Live Below):** Upgrading Go from `1.22` -> `1.23`/`1.24` changes `JA4_a` (`14` -> `13` ciphers) and `JA4_b` (`cbb2034c60b8` -> `f57a46bbacb6`) while adding ~1.2 KB of post-quantum key-share bytes. Upgrading OpenSSL from `3.0` (Debian 12) -> `3.6.5` changes Python `urllib`'s `JA4_a` (`31` -> `17` ciphers), `JA4_b`, and `JA4_c`. A hardcoded full-JA4 rule silently goes blind on the next rebuild.
+1. **Compiler & TLS Library Drift (Measured Live Below):** Upgrading Go from `1.22` -> `1.23`/`1.24` changes `JA4_a` (`14` -> `13` ciphers) and `JA4_b` (`cbb2034c60b8` -> `f57a46bbacb6`) while adding ~1.2 KB of post-quantum key-share bytes (`X25519Kyber768Draft00` in Go 1.23, finalized NIST `X25519MLKEM768` in Go 1.24). Upgrading OpenSSL from `3.0` (Debian 12) -> `3.6.5` (Arch Linux rolling) changes Python `urllib`'s `JA4_a` (`31` -> `17` ciphers), `JA4_b`, and `JA4_c`. A hardcoded full-JA4 rule silently goes blind on the next rebuild.
 2. **Massive Benign Overlap:** Go's default TLS 1.3 fingerprint (`t13d1311h2_f57a46bbacb6_e7c285222651`) is identical across ARTEX, Nuclei, Terraform, `kubectl`, Docker, Prometheus, and countless legitimate microservices.
 3. **ARTEX's Recording-Proxy Collapse (`andpalmier` Finding):** When ARTEX runs with its built-in Go traffic-recording MITM proxy enabled, every downstream tool (`curl`, `python`, headless browser) collapses into **one single Go `JA4`** on the wire—the exact opposite of unproxied multi-tool JA4 whiplash.
 4. **Enterprise L7 Reverse Proxies & CDNs:** WAFs, load balancers, and ingress proxies terminate client TLS and re-originate upstream TLS using the proxy's own `JA4`. Downstream sensors see the proxy's `JA4` paired with customer browser UAs—triggering massive false positives unless TLS `JA4` checks are disabled for trusted proxy IPs (while keeping `JA4H` active).
@@ -40,7 +40,7 @@ flowchart TD
 
 ## 3. Wire-Verified Runtime Reference Fingerprints (Enrichment Only — Not Blocklists)
 
-All values below were captured from live TCP/TLS/HTTP handshakes inside isolated `--network=none` containers (`golang:1.22-alpine`, `golang:1.23-alpine`, `golang:1.24-alpine`, Debian 12 Python/OpenSSL, and Linux `curl`/`httpx`) and computed using the FoxIO `JA4` / `JA4H` specification. Machine-readable JSON: [rules/intel_hunting/ja4_agentic_patterns.json](../rules/intel_hunting/ja4_agentic_patterns.json).
+All values below were captured from live TCP/TLS/HTTP handshakes inside isolated `--network=none` containers (`golang:1.22-alpine`, `golang:1.23-alpine`, `golang:1.24-alpine`, Debian 12 Python/OpenSSL) and an Arch Linux rolling host (`Python 3.14.8`, `OpenSSL 3.6.5`, `curl 8.23.0`, `httpx`), computed using the FoxIO `JA4` / `JA4H` specification. Machine-readable JSON: [rules/intel_hunting/ja4_agentic_patterns.json](../rules/intel_hunting/ja4_agentic_patterns.json).
 
 ### 3.1 Go `crypto/tls` + `net/http` (Core Runtime for ARTEX, ScopeWeaver, Nuclei, `norma`)
 
@@ -107,7 +107,7 @@ index=web_or_proxy
       OR match(ja4, "^t13[di][0-9]{2}0[0-8]")
     ), 1, 0)
 | eval ja4h_mismatch=if(
-    isnotnull(ja4h) AND match(ja4h, "^(?!op|co|he)[a-z]{2}[0-9]{2}[cn][rn](0[0-5][a-z0-9]{4}|0[0-7]0000)_"),
+    isnotnull(ja4h) AND match(ja4h, "^(?!op|co|he)[a-z]{2}[0-9]{2}([cn][rn]0[0-5][a-z0-9]{4}|nn0[67]0000)_"),
     1, 0)
 | where ja4_mismatch=1 OR ja4h_mismatch=1
 | stats count dc(uri_path) AS distinct_paths values(ja4) AS ja4s values(ja4h) AS ja4hs values(http_user_agent) AS uas by src_ip, dest_host
@@ -212,7 +212,7 @@ That creates two high-signal, client-agnostic wire anomalies that real native cl
 
 | Question | Answer |
 | :--- | :--- |
-| Can static `JA4` catch an unproxied ARTEX scan by itself? | **No** — too many benign Go/OpenSSL/curl hits, and hashes drift across Go 1.22 -> 1.23 and OpenSSL 3.0 -> 3.6. |
+| Can static `JA4` catch an unproxied ARTEX scan by itself? | **No** — too many benign Go/OpenSSL/curl hits, and hashes drift across Go 1.22 -> 1.23 and OpenSSL 3.0 (Debian 12) -> 3.6.5 (Arch Linux rolling). |
 | Can `JA4` + `JA4H` catch a stealth agent spoofing Chrome even at slow cadence? | **Yes** — `browser_ua_stack_impersonation` is time-independent and survives L7 proxies via `JA4H`. |
 | Can `JA4` / HTTP header order catch ARTEX with its Go recording proxy enabled? | **Yes** — via `ja4_proxy_collapse_multi_ua` (`1` constant `JA4` carrying `>=3` distinct client UA families during 4xx probing) **and** Go `net/http` alphabetical header re-serialization (`ArtexDefense::Go_MITM_Header_Reserialization` / Suricata `sid:9100028`). |
 | What if the attacker uses real Chromium/Playwright or `uTLS` directly? | **JA4+ goes blind** — pair JA4+ with encrypted causal `TLS_IN -> Action -> TLS_OUT` loop detection (`causal_tls_action_loop`), host `auditd`/EDR, and deterministic honey-route/honey-token deception canaries. |
