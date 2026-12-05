@@ -161,12 +161,16 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
        has_interactive_redir = cmd_norm RLIKE "(.*[/ '])?(bash|sh) +-i.*"
                            AND (cmd_low LIKE "*>&*" OR cmd_low LIKE "*2>&1*" OR cmd_low LIKE "*<&*" OR cmd_low LIKE "*|*")
 | WHERE proc_low IN ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash")
-  AND parent_low IN (
-      "w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2",
-      "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe",
-      "puma", "unicorn", "unicorn_rails", "passenger",
-      "java", "java.exe", "node", "node.exe", "bun", "deno", "php", "php.exe", "ruby", "ruby.exe"
-    )
+  AND (
+      parent_low IN (
+          "w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2",
+          "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe",
+          "puma", "unicorn", "unicorn_rails", "passenger",
+          "java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe",
+          "php", "php.exe", "ruby", "ruby.exe"
+        )
+      OR parent_low RLIKE "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\.exe)?"
+  )
   AND NOT (parent_low IN ("java", "java.exe") AND cmd_low RLIKE ".*tanium.*client.*extensions.*comply.*runtime_support.*")
   AND (
       has_interactive_redir
@@ -206,24 +210,33 @@ FROM logs-aws.cloudtrail-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND aws.cloudtrail.user_identity.arn IS NOT NULL
 | EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
+       src_low = TO_LOWER(COALESCE(TO_STRING(source.ip), "")),
        ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
        key_id = COALESCE(TO_STRING(aws.cloudtrail.user_identity.access_key_id), ""),
+       err_str = COALESCE(TO_STRING(aws.cloudtrail.error_code), TO_STRING(error.code), ""),
+       sess_ts = COALESCE(TO_STRING(aws.cloudtrail.user_identity.session_context.creation_date), ""),
        params_low = TO_LOWER(COALESCE(TO_STRING(aws.cloudtrail.request_parameters), "")),
        is_console_session = (
-           aws.cloudtrail.user_identity.session_context.creation_date IS NOT NULL
-           AND ua_low RLIKE ".*(console\\.amazonaws\\.com|aws-internal/3).*"
-           AND NOT (key_id LIKE "AKIA*")
+           event.action == "ConsoleLogin"
+           OR (
+               aws.cloudtrail.user_identity.session_context.creation_date IS NOT NULL
+               AND sess_ts != ""
+               AND ua_low RLIKE ".*(console\\.[a-z0-9.\\-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/(jakarta|netty)|awsconsole|aws console).*"
+               AND NOT (key_id LIKE "AKIA*")
+           )
        ),
-       is_denied = error.code IN ("Client.DryRunOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Client.UnauthorizedOperation"),
+       is_aws_internal_src = (src_low == "aws internal" OR src_low LIKE "*.amazonaws.com"),
+       is_denied = err_str IN ("Client.DryRunOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Client.UnauthorizedOperation"),
        is_secret_read = event.action IN ("GetSecretValue", "GetParameter", "GetParametersByPath", "DescribeInstanceAttribute", "FilterLogEvents")
 | WHERE NOT is_console_session
-  AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|datadog|wiz|prisma|cspm).*"
+  AND NOT is_aws_internal_src
+  AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|cloudcustodian|cloudsploit|securitymonkey|datadog|wiz|orca|prisma|cspm).*"
 | STATS
     calls = COUNT(*),
     distinct_services = COUNT_DISTINCT(event.provider),
     distinct_actions = COUNT_DISTINCT(event.action),
     denied_actions = COUNT_DISTINCT(event.action) WHERE is_denied,
-    dryrun_hits = COUNT(*) WHERE error.code == "Client.DryRunOperation",
+    dryrun_hits = COUNT(*) WHERE err_str == "Client.DryRunOperation",
     cw_secret_hits = COUNT(*) WHERE event.action == "FilterLogEvents" AND params_low RLIKE ".*(password|akia|asia|secret|token|bearer).*",
     userdata_or_ssm = COUNT(*) WHERE is_secret_read AND (params_low LIKE "*userdata*" OR params_low LIKE "*withdecryption*true*"),
     first_seen = MIN(@timestamp),

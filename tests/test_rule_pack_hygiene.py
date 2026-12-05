@@ -581,3 +581,11 @@ def test_elastic_durable_top5_esql_pack_passes_hygiene() -> None:
     assert "tanium" in esql_code.lower() and "metadata.google.internal" in esql_code
     assert "aws.cloudtrail.user_identity.session_context.creation_date IS NOT NULL" in esql_code
     assert 'NOT (key_id LIKE "AKIA*")' in esql_code and "console" in esql_code
+    assert "COALESCE(TO_STRING(aws.cloudtrail.error_code), TO_STRING(error.code)" in esql_code, (
+        "ES|QL Query 5 must check both aws.cloudtrail.error_code and error.code"
+    )
+    assert "console\\\\.[a-z0-9.\\\\-]*amazonaws\\\\.com" in esql_code, (
+        "ES|QL Query 5 must escape hyphen inside Lucene char class and match console.<svc>.amazonaws.com"
+    )
+    assert "is_aws_internal_src" in esql_code and "cloudsploit" in esql_code
+    assert "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\\\.exe)?" in esql_code
