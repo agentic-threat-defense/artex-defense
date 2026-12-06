@@ -238,8 +238,7 @@ process where event.type == "start" and
 //
 // 11. [ES|QL — TIER 2] Post-Compromise Machine-Identity & Multi-Store Secret Harvesting Burst (FBI/IC3 I-120526-PSA)
 //     (Correlates >= 2 distinct local/cloud credential stores accessed within 60s OR direct LSASS/SAM dump or obfuscated IMDS token grab;
-//      excludes benign K8s ca.crt/namespace reads, *.pub public keys, container/monitoring/CI/dev daemons, and unchained GCP metadata probes;
-//      on Elastic 9.5+ multi-index rollovers, prepend `SET unmapped_fields = "nullify";`)
+//      excludes benign K8s ca.crt/namespace reads, *.pub public keys, container/monitoring/CI/dev daemons, and unchained GCP metadata probes)
 // FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd-*
 // | WHERE @timestamp >= NOW() - 24 hours
 //   AND process.command_line IS NOT NULL

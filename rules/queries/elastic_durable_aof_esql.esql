@@ -17,11 +17,8 @@
 //     ingesting custom/Zeek/Suricata/YAF NetFlow schemas will need to adapt
 //     field names accordingly (e.g., `http.uri`, `http.status`, `byte`/`r_byte`).
 //   - In Elastic Discover, keep your Data View's auto-generated `FROM ...` line
-//     and paste starting at `| WHERE ...` below.
-//   - On Elastic Stack 9.5+ multi-index / 60-90d rollovers, prepend:
-//       `SET unmapped_fields = "nullify";`
-//     so optional columns absent from older/sibling indices evaluate to NULL
-//     rather than throwing `Unknown column`.
+//     and paste starting at `| WHERE ...` below. If an optional field inside
+//     `COALESCE(...)` is unmapped in your cluster, remove that field.
 // ============================================================================
 
 
@@ -232,7 +229,6 @@ FROM logs-aws.cloudtrail-*
   AND aws.cloudtrail.user_identity.arn IS NOT NULL
   AND source.ip IS NOT NULL
 | EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
-       id_type_low = TO_LOWER(COALESCE(TO_STRING(aws.cloudtrail.user_identity.type), "")),
        src_low = TO_LOWER(TO_STRING(source.ip)),
        prov_low = TO_LOWER(COALESCE(TO_STRING(event.provider), "")),
        ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
@@ -263,7 +259,6 @@ FROM logs-aws.cloudtrail-*
        )
 | WHERE NOT is_console_session
   AND NOT is_aws_internal_src
-  AND id_type_low != "awsservice"
   AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|cloudcustodian|cloudsploit|securitymonkey|datadog|wiz|orca|prisma|cspm).*"
 | STATS
     calls = COUNT(*),
