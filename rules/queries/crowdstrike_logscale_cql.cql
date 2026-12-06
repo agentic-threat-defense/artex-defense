@@ -222,15 +222,17 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | not ImageFileName=/[\/\\](kubelet|kube-proxy|containerd|prometheus|systemd|mssense\.exe)$/i
 | not CommandLine=/(?i)kubernetes\.io\/serviceaccount\/(ca\.crt|namespace)/
 | not (CommandLine=/(?i)metadata\.google\.internal/ AND NOT CommandLine=/(?i)(service-accounts|\/token\b|ssh-keys|kube-env|recursive=true|iam\/security-credentials)/)
-| CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/proc\/(\d+|\*|self)\/environ|\.(git-credentials|npmrc|pypirc|netrc)|[\/\\]\.ssh[\/\\]id_(rsa|ed25519)|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal|comsvcs\.dll|hklm\\(?:sam|system|security)|vaultcmd)/
+| CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.azure[\/\\]accessTokens\.json|msal_token_cache\.json|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/proc\/(\d+|\*|self)\/environ|\/etc\/shadow|\.(git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)|[\/\\]\.ssh[\/\\]id_(rsa|ed25519)|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal|comsvcs\.dll|hklm\\(?:sam|system|security)|vaultcmd)/
 | case {
     CommandLine=/(?i)(169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal)/ | store:="cloud_imds_token" | direct:=1;
     (CommandLine=/(?i)comsvcs\.dll/ AND CommandLine=/(?i)minidump/) OR CommandLine=/(?i)\breg(\.exe)?\s+save\s+hklm\\(sam|system|security)\b/ OR (CommandLine=/(?i)\bvaultcmd\b/ AND CommandLine=/(?i)\/listcreds\b/) | store:="win_cred_dump" | direct:=1;
     CommandLine=/(?i)kubernetes\.io\/serviceaccount\/token/ | store:="k8s_sa_token" | direct:=1;
     CommandLine=/(?i)[\/\\]\.aws[\/\\]credentials/ | store:="aws_creds" | direct:=0;
+    CommandLine=/(?i)([\/\\]\.azure[\/\\]accessTokens\.json|msal_token_cache\.json)/ | store:="azure_cli_creds" | direct:=0;
     CommandLine=/(?i)[\/\\]\.kube[\/\\]config/ | store:="kube_config" | direct:=0;
     CommandLine=/(?i)\/proc\/(\d+|\*|self)\/environ/ | store:="proc_environ" | direct:=0;
-    CommandLine=/(?i)\.(git-credentials|npmrc|pypirc|netrc)/ | store:="dev_rc_creds" | direct:=0;
+    CommandLine=/(?i)\/etc\/shadow/ | store:="etc_shadow" | direct:=0;
+    CommandLine=/(?i)\.(git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)/ | store:="dev_db_creds" | direct:=0;
     CommandLine=/(?i)[\/\\]\.ssh[\/\\]id_(rsa|ed25519)/ | store:="ssh_keys" | direct:=0;
     * | store:="" | direct:=0
   }
@@ -238,3 +240,37 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | bucket(span=60s, field=[aid, ComputerName, UserName], function=[count(as=hits), count(field=store, distinct=true, as=distinct_stores), sum(direct, as=direct_hits), collect([store], limit=8), collect([CommandLine], limit=10), collect([TargetProcessId], limit=10)])
 | distinct_stores >= 2 OR direct_hits >= 1
 | sort(distinct_stores, order=desc)
+
+// T2-J. Machine-Speed Internal Lateral Movement Fan-Out (SMB/WinRM/WMI/RDP/SSH >= 4 RFC1918 Peers in 2m)
+//       (Catches post-compromise credential replay across internal hosts; excludes AD/DFSR/SCCM/Tanium/scanner daemons)
+#event_simpleName=NetworkConnectIP4
+| in(RemotePort, values=[445, 5985, 5986, 135, 3389, 22])
+| cidr(RemoteAddressIP4, subnet=["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])
+| not ContextBaseFileName=/^(system|lsass\.exe|dfsrs\.exe|ccmexec\.exe|nessusd|taniumclient\.exe)$/i
+| default(field=[ContextBaseFileName, ContextProcessId], value="-")
+| bucket(span=2m, field=[aid, ComputerName, ContextBaseFileName], function=[count(as=conns), count(field=RemoteAddressIP4, distinct=true, as=distinct_targets), collect([RemotePort], limit=6), collect([RemoteAddressIP4], limit=10), collect([ContextProcessId], limit=10)])
+| distinct_targets >= 4
+| sort(distinct_targets, order=desc)
+
+// T2-K. Post-Compromise Living-off-the-Land Lateral Execution, Host Persistence & Container Escape (LFO Fleet Hunt)
+//       (RE2-safe with bounded quantifiers; covers Impacket remote exec, automated SSH pivots, WMIC/WinRS/PsExec, SSH key backdoors,
+//        UID-0 root, volatile cron/schtasks/Run/sc persistence, and nsenter/docker.sock container breakout)
+#event_simpleName=ProcessRollup2
+| not ImageFileName=/[\/\\](git|rg|grep|egrep|fgrep|pytest|vim|nvim)(\.exe)?$/i
+| CommandLine=/(?i)\b(wmiexec|smbexec|atexec|psexec|dcomexec)\.py\b/
+  OR CommandLine=/(?i)\bsshpass\s+-p\b/
+  OR (CommandLine=/(?i)StrictHostKeyChecking=no/ AND CommandLine=/(?i)UserKnownHostsFile=\/dev\/null/)
+  OR (CommandLine=/(?i)\bwmic(\.exe)?\s+\/node:/ AND CommandLine=/(?i)process\s+call\s+create/)
+  OR CommandLine=/(?i)\bwinrs(\.exe)?\s+-r:/
+  OR (CommandLine=/(?i)\bpsexec/ AND CommandLine=/(?i)-accepteula/)
+  OR (CommandLine=/(?i)authorized_keys/ AND (CommandLine=/>>/ OR CommandLine=/(?i)\b(ssh-(rsa|ed25519)|ecdsa-sha2)/))
+  OR (CommandLine=/(?i)\buseradd\b/ AND CommandLine=/(?i)(?:^|\s)-o(?:\s|$)/ AND CommandLine=/(?i)(?:^|\s)-u\s*0(?:\s|$)/)
+  OR (CommandLine=/(?i)\bnsenter\b/ AND CommandLine=/(?i)(--target|-t)\s*=*\s*1(?:\s|$)/)
+  OR (CommandLine=/(?i)docker\.sock/ AND CommandLine=/(?i)--privileged/)
+  OR CommandLine=/(?i)\bchroot\s+\/host\b/
+  OR (CommandLine=/(?i)(\bcrontab\b|\/etc\/cron)/ AND CommandLine=/(?i)(\/tmp\/|\/var\/tmp\/|\/dev\/shm\/|curl\s[^\r\n|]{0,80}\|\s*(ba)?sh|base64\s+-d)/)
+  OR (CommandLine=/(?i)\bschtasks(\.exe)?\s+\/create\b/ AND CommandLine=/(?i)(\\Temp\\|\\Users\\Public\\|\\ProgramData\\|-enc(odedcommand)?\s|rundll32|mshta)/)
+  OR (CommandLine=/(?i)\breg(\.exe)?\s+add\b/ AND CommandLine=/(?i)CurrentVersion\\Run/ AND CommandLine=/(?i)(\\Temp\\|\\Users\\Public\\|\\ProgramData\\|powershell|rundll32|mshta)/)
+  OR (CommandLine=/(?i)\bsc(\.exe)?\s+(\\\\[^\s]+\s+)?create\b/ AND CommandLine=/(?i)binPath/ AND CommandLine=/(?i)(\\Temp\\|\\Users\\Public\\|cmd(\.exe)?\s+\/c|powershell)/)
+| groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
+| sort(hits, order=asc)

@@ -63,6 +63,24 @@ process where event.type == "start" and (
   process.command_line : ("*reg *save *hklm\\sam*", "*reg *save *hklm\\system*", "*reg *save *hklm\\security*", "*vaultcmd*/listcreds*")
 )
 
+// T1-E. [EQL] Post-Compromise Living-off-the-Land Lateral Execution, Host Persistence & Container Escape (Linux + Windows)
+//       (Covers Impacket remote exec, automated SSH pivots, WMIC/WinRS/PsExec, SSH key backdoors, UID-0 root, volatile cron/schtasks/Run/sc, & nsenter/docker.sock breakout)
+process where event.type == "start" and
+  not process.name : ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim") and (
+    process.command_line : ("*wmiexec.py*", "*smbexec.py*", "*atexec.py*", "*psexec.py*", "*dcomexec.py*", "*sshpass -p*", "*winrs -r:*", "*winrs.exe -r:*", "*chroot /host*") or
+    (process.command_line : "*StrictHostKeyChecking=no*" and process.command_line : "*UserKnownHostsFile=/dev/null*") or
+    (process.command_line : ("*wmic /node:*", "*wmic.exe /node:*") and process.command_line : "*process call create*") or
+    (process.command_line : "*psexec*" and process.command_line : "*-accepteula*") or
+    (process.command_line : "*authorized_keys*" and process.command_line : ("*>>*", "*ssh-rsa*", "*ssh-ed25519*", "*ecdsa-sha2*")) or
+    (process.command_line : "*useradd*" and process.command_line : "* -o *" and process.command_line : ("* -u 0*", "* -u0*")) or
+    (process.command_line : "*nsenter*" and process.command_line : ("*--target 1*", "*--target=1*", "*-t 1*", "*-t1*")) or
+    (process.command_line : "*docker.sock*" and process.command_line : "*--privileged*") or
+    (process.command_line : ("*crontab*", "*/etc/cron*") and process.command_line : ("*/tmp/*", "*/var/tmp/*", "*/dev/shm/*", "*base64 -d*")) or
+    (process.command_line : ("*schtasks /create*", "*schtasks.exe /create*") and process.command_line : ("*\\Temp\\*", "*\\Users\\Public\\*", "*\\ProgramData\\*", "*-enc *", "*-encodedcommand*", "*rundll32*", "*mshta*")) or
+    (process.command_line : ("*reg add*", "*reg.exe add*") and process.command_line : "*CurrentVersion\\Run*" and process.command_line : ("*\\Temp\\*", "*\\Users\\Public\\*", "*\\ProgramData\\*", "*powershell*", "*rundll32*", "*mshta*")) or
+    (process.command_line : ("*sc create*", "*sc.exe create*", "*sc \\\\* create*", "*sc.exe \\\\* create*") and process.command_line : "*binPath*" and process.command_line : ("*\\Temp\\*", "*\\Users\\Public\\*", "*cmd /c*", "*cmd.exe /c*", "*powershell*"))
+  )
+
 
 // ============================================================================
 // TIER 2 — BEHAVIORAL & BASELINE-REQUIRED HUNTS (Expect Org-Specific Tuning)
@@ -241,9 +259,11 @@ process where event.type == "start" and
 //          OR (cmd_low LIKE "*vaultcmd*" AND cmd_low LIKE "*/listcreds*"), "win_cred_dump",
 //        cmd_low LIKE "*kubernetes.io/serviceaccount/token*", "k8s_sa_token",
 //        cmd_low LIKE "*/.aws/credentials*" OR cmd_low LIKE "*\\\\.aws\\\\credentials*", "aws_creds",
+//        cmd_low LIKE "*/.azure/accesstokens.json*" OR cmd_low LIKE "*\\\\.azure\\\\accesstokens.json*" OR cmd_low LIKE "*msal_token_cache.json*", "azure_cli_creds",
 //        cmd_low LIKE "*/.kube/config*" OR cmd_low LIKE "*\\\\.kube\\\\config*", "kube_config",
 //        cmd_low RLIKE ".*/proc/([0-9]+|\\*|self)/environ.*", "proc_environ",
-//        cmd_low LIKE "*.git-credentials*" OR cmd_low LIKE "*.npmrc*" OR cmd_low LIKE "*.pypirc*" OR cmd_low LIKE "*.netrc*", "dev_rc_creds",
+//        cmd_low LIKE "*/etc/shadow*", "etc_shadow",
+//        cmd_low LIKE "*.git-credentials*" OR cmd_low LIKE "*.npmrc*" OR cmd_low LIKE "*.pypirc*" OR cmd_low LIKE "*.netrc*" OR cmd_low LIKE "*.pgpass*" OR cmd_low LIKE "*.my.cnf*", "dev_db_creds",
 //        cmd_low LIKE "*/.ssh/id_rsa*" OR cmd_low LIKE "*/.ssh/id_ed25519*" OR cmd_low LIKE "*\\\\.ssh\\\\id_rsa*" OR cmd_low LIKE "*\\\\.ssh\\\\id_ed25519*", "ssh_keys",
 //        NULL
 //      ),
@@ -261,3 +281,23 @@ process where event.type == "start" and
 //   BY host_key, user_key, bucket = DATE_TRUNC(1 minute, @timestamp)
 // | WHERE distinct_stores >= 2 OR direct_dumps >= 1
 // | SORT distinct_stores DESC, direct_dumps DESC, hits ASC
+//
+// 12. [ES|QL — TIER 2] Machine-Speed Internal Lateral Movement Fan-Out (SMB/WinRM/WMI/RDP/SSH >= 4 RFC1918 Peers in 2m)
+//     (Catches compromised hosts replaying harvested credentials across internal networks; excludes AD/DFSR/SCCM/Tanium/scanner daemons)
+// FROM logs-endpoint.events.network-*, logs-zeek.connection-*, logs-panw.*
+// | WHERE source.ip IS NOT NULL AND destination.ip IS NOT NULL
+//   AND CIDR_MATCH(TO_IP(destination.ip), "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+//   AND TO_STRING(destination.port) IN ("445", "5985", "5986", "135", "3389", "22")
+// | EVAL proc_low = TO_LOWER(COALESCE(TO_STRING(process.name), "unknown")),
+//        src_key = COALESCE(TO_STRING(host.name), TO_STRING(source.ip)),
+//        dst_ip_str = TO_STRING(destination.ip)
+// | WHERE NOT proc_low IN ("system", "lsass.exe", "dfsrs.exe", "ccmexec.exe", "nessusd", "taniumclient.exe")
+//   AND dst_ip_str != TO_STRING(source.ip)
+// | STATS
+//     conns = COUNT(*),
+//     distinct_targets = COUNT_DISTINCT(dst_ip_str),
+//     ports = VALUES(destination.port),
+//     sample_targets = VALUES(dst_ip_str)
+//   BY src_key, proc_low, bucket = DATE_TRUNC(2 minutes, @timestamp)
+// | WHERE distinct_targets >= 4
+// | SORT distinct_targets DESC, conns DESC

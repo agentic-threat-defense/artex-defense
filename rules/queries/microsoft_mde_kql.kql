@@ -342,9 +342,11 @@ DeviceProcessEvents
         or (ProcessCommandLine has "vaultcmd" and ProcessCommandLine has "/listcreds"), "win_cred_dump",
     ProcessCommandLine has "kubernetes.io/serviceaccount/token", "k8s_sa_token",
     ProcessCommandLine matches regex @"(?i)[/\\]\.aws[/\\]credentials", "aws_creds",
+    ProcessCommandLine matches regex @"(?i)[/\\]\.azure[/\\]accessTokens\.json|msal_token_cache\.json", "azure_cli_creds",
     ProcessCommandLine matches regex @"(?i)[/\\]\.kube[/\\]config", "kube_config",
     ProcessCommandLine matches regex @"(?i)/proc/(?:\d+|\*|self)/environ", "proc_environ",
-    ProcessCommandLine matches regex @"(?i)\.(?:git-credentials|npmrc|pypirc|netrc)", "dev_rc_creds",
+    ProcessCommandLine has "/etc/shadow", "etc_shadow",
+    ProcessCommandLine matches regex @"(?i)\.(?:git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)", "dev_db_creds",
     ProcessCommandLine matches regex @"(?i)[/\\]\.ssh[/\\]id_(?:rsa|ed25519)", "ssh_keys",
     ""
 )
@@ -359,3 +361,44 @@ DeviceProcessEvents
     by DeviceName, AccountName, bin(Timestamp, 60s)
 | where DistinctStores >= 2 or DirectTokenDumps >= 1
 | order by DistinctStores desc, DirectTokenDumps desc, Hits asc
+
+// T2-N. MDE DeviceNetworkEvents: Machine-Speed Internal Lateral Movement Fan-Out (SMB/WinRM/WMI/RDP/SSH >= 4 Private Peers in 2m)
+//       (Catches post-compromise credential replay across RFC1918 peers; excludes AD/DFSR/SCCM/Tanium/scanner daemons)
+DeviceNetworkEvents
+| where Timestamp > ago(7d)
+| where RemoteIPType == "Private"
+| where RemotePort in (445, 5985, 5986, 135, 3389, 22)
+| where not(InitiatingProcessFileName in~ ("System", "lsass.exe", "dfsrs.exe", "ccmexec.exe", "nessusd", "taniumclient.exe"))
+| summarize
+    Connections = count(),
+    DistinctTargets = dcount(RemoteIP),
+    Ports = make_set(RemotePort, 6),
+    SampleTargets = make_set(RemoteIP, 10)
+    by DeviceName, InitiatingProcessAccountName, InitiatingProcessFileName, bin(Timestamp, 2m)
+| where DistinctTargets >= 4
+| order by DistinctTargets desc, Connections desc
+
+// T2-O. MDE DeviceProcessEvents: Post-Compromise Living-off-the-Land Lateral Execution, Host Persistence & Container Escape (LFO Hunt)
+//       (Covers Impacket remote exec, automated SSH pivots, WMIC/WinRS/PsExec, SSH key backdoors, UID-0 root, volatile cron/schtasks/Run/sc, & nsenter/docker.sock breakout)
+DeviceProcessEvents
+| where Timestamp > ago(7d)
+| where not(FileName in~ ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim"))
+| where
+    ProcessCommandLine matches regex @"(?i)\b(?:wmiexec|smbexec|atexec|psexec|dcomexec)\.py\b"
+    or ProcessCommandLine matches regex @"(?i)\bsshpass\s+-p\b"
+    or (ProcessCommandLine has "StrictHostKeyChecking=no" and ProcessCommandLine has "UserKnownHostsFile=/dev/null")
+    or (ProcessCommandLine matches regex @"(?i)\bwmic(?:\.exe)?\s+/node:" and ProcessCommandLine has "process call create")
+    or ProcessCommandLine matches regex @"(?i)\bwinrs(?:\.exe)?\s+-r:"
+    or (ProcessCommandLine has "psexec" and ProcessCommandLine has "-accepteula")
+    or (ProcessCommandLine has "authorized_keys" and (ProcessCommandLine contains ">>" or ProcessCommandLine matches regex @"(?i)\bssh-(?:rsa|ed25519)|ecdsa-sha2"))
+    or (ProcessCommandLine matches regex @"(?i)\buseradd\b" and ProcessCommandLine matches regex @"(?i)(?:^|\s)-o(?:\s|$)" and ProcessCommandLine matches regex @"(?i)(?:^|\s)-u\s*0(?:\s|$)")
+    or (ProcessCommandLine matches regex @"(?i)\bnsenter\b" and ProcessCommandLine matches regex @"(?i)(?:--target|-t)\s*=*\s*1(?:\s|$)")
+    or (ProcessCommandLine has "docker.sock" and ProcessCommandLine has "--privileged")
+    or ProcessCommandLine matches regex @"(?i)\bchroot\s+/host\b"
+    or (ProcessCommandLine matches regex @"(?i)\bcrontab\b|/etc/cron" and ProcessCommandLine matches regex @"(?i)(?:/tmp/|/var/tmp/|/dev/shm/|curl\s[^\r\n|]{0,80}\|\s*(?:ba)?sh|base64\s+-d)")
+    or (ProcessCommandLine matches regex @"(?i)\bschtasks(?:\.exe)?\s+/create\b" and ProcessCommandLine matches regex @"(?i)(?:\\Temp\\|\\Users\\Public\\|\\ProgramData\\|-enc(?:odedcommand)?\s|rundll32|mshta)")
+    or (ProcessCommandLine matches regex @"(?i)\breg(?:\.exe)?\s+add\b" and ProcessCommandLine has @"CurrentVersion\Run" and ProcessCommandLine matches regex @"(?i)(?:\\Temp\\|\\Users\\Public\\|\\ProgramData\\|powershell|rundll32|mshta)")
+    or (ProcessCommandLine matches regex @"(?i)\bsc(?:\.exe)?\s+(?:\\\\[^\s]+\s+)?create\b" and ProcessCommandLine has "binPath" and ProcessCommandLine matches regex @"(?i)(?:\\Temp\\|\\Users\\Public\\|cmd(?:\.exe)?\s+/c|powershell)")
+| summarize Hits = count(), Hosts = dcount(DeviceName), SampleHosts = make_set(DeviceName, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp)
+    by InitiatingProcessFileName, FileName, ProcessCommandLine
+| order by Hits asc

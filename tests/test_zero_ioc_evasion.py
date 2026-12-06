@@ -14,7 +14,7 @@ def test_zero_ioc_evasion_scenarios_are_100_percent_behavioral(tmp_path: Path) -
     manifest = generate_synthetic_suite(tmp_path)
     zero_ioc_entries = {name: meta for name, meta in manifest.items() if meta.get("zero_ioc")}
 
-    assert len(zero_ioc_entries) == 5, f"Expected 5 Zero-IOC scenarios, got {list(zero_ioc_entries)}"
+    assert len(zero_ioc_entries) == 6, f"Expected 6 Zero-IOC scenarios, got {list(zero_ioc_entries)}"
 
     for name, meta in zero_ioc_entries.items():
         path = Path(meta["path"])

@@ -1881,6 +1881,153 @@ def generate_synthetic_suite(out_dir: str | Path, *, seed: int = 42) -> dict[str
         ],
     }
 
+    # Baseline 22: Benign admin SSH to 2 hosts, crontab -l, docker ps, schtasks /query -> 0 FPs
+    cur = t0 + timedelta(hours=32)
+    benign_ops: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "ops-admin-01",
+            "actor": "sysadmin",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/crontab",
+            "parent_process": "/bin/bash",
+            "command_line": "crontab -l",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=10)),
+            "source_host": "ops-admin-01",
+            "actor": "sysadmin",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/docker",
+            "parent_process": "/bin/bash",
+            "command_line": "docker ps --format table",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=20)),
+            "source_host": "win-ops-01",
+            "actor": "itadmin",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": r"C:\Windows\System32\schtasks.exe",
+            "parent_process": r"C:\Windows\System32\cmd.exe",
+            "command_line": "schtasks /query /fo LIST",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=30)),
+            "source_host": "10.10.5.10",
+            "actor": "sysadmin",
+            "surface": "network",
+            "event_type": "network_connection",
+            "dest_host": "10.10.5.21",
+            "dest_port": 22,
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=45)),
+            "source_host": "10.10.5.10",
+            "actor": "sysadmin",
+            "surface": "network",
+            "event_type": "network_connection",
+            "dest_host": "10.10.5.22",
+            "dest_port": 22,
+            "status_code": 0,
+        },
+    ]
+    p = _write_jsonl(base_dir / "baseline_benign_admin_ssh_and_docker_ops.jsonl", benign_ops)
+    manifest["baseline_benign_admin_ssh_and_docker_ops"] = {
+        "path": str(p),
+        "expected_positive": False,
+        "format": "jsonl",
+        "surface": "endpoint",
+        "expected_reasons": [],
+    }
+
+    # Scenario 24: Zero-IOC Post-Compromise Persistence, Container Escape & Internal Lateral Movement Fan-Out
+    cur = t0 + timedelta(hours=33)
+    post_persist_lat: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "k8s-app-node-09",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/nsenter",
+            "parent_process": "/bin/sh",
+            "command_line": "nsenter --target 1 --mount --uts --ipc --net --pid -- /bin/sh",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=4)),
+            "source_host": "k8s-app-node-09",
+            "actor": "root",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/sh",
+            "parent_process": "/bin/sh",
+            "command_line": "echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey ops@pivot' >> /root/.ssh/authorized_keys",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=8)),
+            "source_host": "k8s-app-node-09",
+            "actor": "root",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/ssh",
+            "parent_process": "/bin/sh",
+            "command_line": "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null deploy@10.20.4.11 id",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=12)),
+            "source_host": "win-app-09",
+            "actor": "svc-web",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": r"C:\Windows\System32\wbem\WMIC.exe",
+            "parent_process": r"C:\Windows\System32\cmd.exe",
+            "command_line": r"wmic /node:10.20.4.15 process call create 'cmd.exe /c schtasks /create /tn UpdSvc /tr C:\Users\Public\upd.exe /sc onlogon'",
+            "status_code": 0,
+        },
+    ] + [
+        {
+            "timestamp": _iso(cur + timedelta(seconds=16 + i * 3)),
+            "source_host": "10.20.4.9",
+            "actor": "svc-pivot",
+            "surface": "network",
+            "event_type": "network_connection",
+            "dest_host": peer,
+            "dest_port": port,
+            "status_code": 0,
+        }
+        for i, (peer, port) in enumerate(
+            [
+                ("10.20.4.11", 22),
+                ("10.20.4.12", 445),
+                ("10.20.4.13", 5985),
+                ("10.20.4.14", 445),
+                ("10.20.4.15", 135),
+            ]
+        )
+    ]
+    p = _write_jsonl(base_dir / "scenario_zero_ioc_post_exploit_persistence_and_lateral.jsonl", post_persist_lat)
+    manifest["scenario_zero_ioc_post_exploit_persistence_and_lateral"] = {
+        "path": str(p),
+        "expected_positive": True,
+        "format": "jsonl",
+        "surface": "endpoint",
+        "zero_ioc": True,
+        "expected_reasons": [
+            "post_exploit_persistence_or_container_escape",
+            "agentic_lateral_fanout_smb_winrm",
+        ],
+    }
+
     manifest_path = base_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

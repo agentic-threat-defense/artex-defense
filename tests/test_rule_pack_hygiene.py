@@ -745,6 +745,7 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
             (RULES_ROOT / "queries" / edr_file)
             .read_text(encoding="utf-8")
             .lower()
+            .replace("\\\\.", ".")
             .replace("\\/", "/")
             .replace("\\.", ".")
         )
@@ -761,6 +762,15 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
             "oauth2/token",
             "security-credentials",
             "i-120526-psa",
+            "accesstokens.json",
+            "pgpass",
+            "/etc/shadow",
+            "5985",
+            "stricthostkeychecking=no",
+            "authorized_keys",
+            "nsenter",
+            "docker.sock",
+            "schtasks",
         ):
             assert required_tok in edr_txt, f"{edr_file}: Missing post-compromise parity token {required_tok!r}"
 

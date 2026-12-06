@@ -203,6 +203,7 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "agentic_server_callback_on_probe": 90,
     "k8s_privileged_pod_staging": 90,
     "linux_fileless_memfd_or_kworker_masquerade": 90,
+    "post_exploit_persistence_or_container_escape": 85,
     "dll_sideload_relocated_binary_with_config": 90,
     "cloud_ec2_role_external_replay": 90,
     "cloud_multi_identity_from_single_ip": 90,
@@ -1169,6 +1170,33 @@ LINUX_MEMFD_BENIGN_RUNC_RE = re.compile(
 )
 LINUX_KWORKER_MASQUERADE_RE = re.compile(
     r"^\s*['\"]?\[kworker/[a-z0-9:._-]+\](?:['\"]?(?:\s|$))",
+    re.IGNORECASE,
+)
+
+# Post-compromise host persistence, container breakout, & living-off-the-land lateral execution
+# (Zero-IOC behavioral; MITRE T1098.004, T1053.003/.005, T1547.001, T1611, T1047, T1021.004/.006)
+POST_EXPLOIT_READONLY_PROC_RE = re.compile(
+    r"(?:^|[/\\])(?:git|rg|grep|egrep|fgrep|pytest|vim|nvim)(?:\.exe)?$",
+    re.IGNORECASE,
+)
+POST_EXPLOIT_PERSIST_OR_ESCAPE_RE = re.compile(
+    r"(?:\b(?:wmiexec|smbexec|atexec|psexec|dcomexec)\.py\b"
+    r"|\bsshpass\s+-p\b"
+    r"|StrictHostKeyChecking=no[^\r\n]*UserKnownHostsFile=/dev/null"
+    r"|UserKnownHostsFile=/dev/null[^\r\n]*StrictHostKeyChecking=no"
+    r"|\bwmic(?:\.exe)?\s+/node:[^\r\n]*process\s+call\s+create\b"
+    r"|\bwinrs(?:\.exe)?\s+-r:"
+    r"|\bpsexec(?:\.exe)?\b[^\r\n]*-accepteula\b"
+    r"|(?:\bssh-(?:rsa|ed25519)|ecdsa-sha2|>>)[^\r\n]*authorized_keys"
+    r"|authorized_keys[^\r\n]*(?:\bssh-(?:rsa|ed25519)|ecdsa-sha2|>>)"
+    r"|\buseradd\b[^\r\n]*(?:\s-o\b[^\r\n]*\s-u\s*0\b|\s-u\s*0\b[^\r\n]*\s-o\b)"
+    r"|\bnsenter\b[^\r\n]*(?:--target|-t)\s*=*\s*1(?:\s|$)"
+    r"|docker\.sock[^\r\n]*--privileged|--privileged[^\r\n]*docker\.sock"
+    r"|\bchroot\s+/host\b"
+    r"|(?:\bcrontab\b|/etc/cron)[^\r\n]*(?:/tmp/|/var/tmp/|/dev/shm/|base64\s+-d)"
+    r"|\bschtasks(?:\.exe)?\s+/create\b[^\r\n]*(?:\\Temp\\|\\Users\\Public\\|\\ProgramData\\|-enc(?:odedcommand)?\s|rundll32|mshta)"
+    r"|\breg(?:\.exe)?\s+add\b[^\r\n]*CurrentVersion\\Run[^\r\n]*(?:\\Temp\\|\\Users\\Public\\|\\ProgramData\\|powershell|rundll32|mshta)"
+    r"|\bsc(?:\.exe)?\s+(?:\\\\[^\s]+\s+)?create\b[^\r\n]*binPath[^\r\n]*(?:\\Temp\\|\\Users\\Public\\|cmd(?:\.exe)?\s+/c|powershell))",
     re.IGNORECASE,
 )
 
@@ -2397,6 +2425,11 @@ def _inspect_window_signals(
             elif LINUX_KWORKER_MASQUERADE_RE.search(ev_proc_str) or LINUX_KWORKER_MASQUERADE_RE.search(ev_cmd_str):
                 reasons.add("linux_fileless_memfd_or_kworker_masquerade")
                 indicators.add(f"linux_kworker_masquerade:{(ev_cmd_str or ev_proc_str)[:70]}")
+            if ev_cmd_str and not POST_EXPLOIT_READONLY_PROC_RE.search(ev_proc_str):
+                m_pe = POST_EXPLOIT_PERSIST_OR_ESCAPE_RE.search(ev_cmd_str)
+                if m_pe:
+                    reasons.add("post_exploit_persistence_or_container_escape")
+                    indicators.add(f"post_exploit_persist_or_lateral:{m_pe.group(0)[:70]}")
 
         # Post-exploitation AD credential dumping (Kerberoasting/DCSync/Mimikatz) & ARTEX follow-on C2s
         m_c2 = POST_EXPLOIT_AD_OR_C2_RE.search(post_exploit_blob)

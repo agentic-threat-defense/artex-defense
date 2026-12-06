@@ -13,24 +13,24 @@ def test_eval_harness_achieves_perfect_precision_and_recall_on_synthetic_suite()
     zero_ioc_metrics = report["zero_ioc_metrics"]
     static_hybrid_metrics = report["static_hybrid_metrics"]
 
-    assert metrics["tp"] == 23, f"Expected all 23 synthetic scenarios detected: {report['scenarios']}"
+    assert metrics["tp"] == 24, f"Expected all 24 synthetic scenarios detected: {report['scenarios']}"
     assert metrics["fp"] == 0, f"Unexpected false positives on benign baselines: {report['scenarios']}"
-    assert metrics["tn"] == 21
+    assert metrics["tn"] == 22
     assert metrics["fn"] == 0
     assert metrics["precision"] == 1.0
     assert metrics["recall"] == 1.0
 
     # Strict Zero-IOC Behavioral vs. Static/Hybrid breakdown must partition all positive datasets cleanly
-    assert zero_ioc_metrics["tp"] == 12
+    assert zero_ioc_metrics["tp"] == 13
     assert zero_ioc_metrics["fp"] == 0
-    assert zero_ioc_metrics["tn"] == 21
+    assert zero_ioc_metrics["tn"] == 22
     assert zero_ioc_metrics["fn"] == 0
     assert zero_ioc_metrics["precision"] == 1.0
     assert zero_ioc_metrics["recall"] == 1.0
 
     assert static_hybrid_metrics["tp"] == 11
     assert static_hybrid_metrics["fp"] == 0
-    assert static_hybrid_metrics["tn"] == 21
+    assert static_hybrid_metrics["tn"] == 22
     assert static_hybrid_metrics["fn"] == 0
     assert zero_ioc_metrics["tp"] + static_hybrid_metrics["tp"] == metrics["tp"]
 
@@ -46,7 +46,7 @@ def test_eval_harness_achieves_perfect_precision_and_recall_on_synthetic_suite()
             )
 
     # Every Sigma rule must be syntactically valid, hit >=1 synthetic attack, and have 0 baseline FPs
-    assert len(report["sigma_rules"]) >= 22
+    assert len(report["sigma_rules"]) >= 24
     for rule in report["sigma_rules"]:
         assert rule["valid"] is True, f"Invalid Sigma YAML {rule['file']}: {rule['errors']}"
         assert rule["synthetic_attack_hits"] >= 1, (

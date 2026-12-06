@@ -125,10 +125,42 @@ event.type == "Process Creation"
 | filter NOT (tgt.process.name in:anycase ("kubelet", "kube-proxy", "containerd", "prometheus", "systemd", "MsSense.exe"))
 | filter NOT (tgt.process.cmdline contains:anycase ("kubernetes.io/serviceaccount/ca.crt", "kubernetes.io/serviceaccount/namespace"))
 | filter NOT (tgt.process.cmdline contains:anycase "metadata.google.internal" AND NOT tgt.process.cmdline contains:anycase ("service-accounts", "/token", "ssh-keys", "kube-env", "recursive=true", "iam/security-credentials"))
-| filter tgt.process.cmdline matches "(?i)(?:[/\\\\]\\.aws[/\\\\]credentials|[/\\\\]\\.kube[/\\\\]config|kubernetes\\.io/serviceaccount/token|/proc/(?:\\d+|\\*|self)/environ|\\.(?:git-credentials|npmrc|pypirc|netrc)|[/\\\\]\\.ssh[/\\\\]id_(?:rsa|ed25519)|169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)"
+| filter tgt.process.cmdline matches "(?i)(?:[/\\\\]\\.aws[/\\\\]credentials|[/\\\\]\\.azure[/\\\\]accessTokens\\.json|msal_token_cache\\.json|[/\\\\]\\.kube[/\\\\]config|kubernetes\\.io/serviceaccount/token|/proc/(?:\\d+|\\*|self)/environ|/etc/shadow|\\.(?:git-credentials|npmrc|pypirc|netrc|pgpass|my\\.cnf)|[/\\\\]\\.ssh[/\\\\]id_(?:rsa|ed25519)|169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)"
 | let tb = timebucket(event.time, "60s")
-| let secret_store = (tgt.process.cmdline matches "(?i)(?:169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)" ? "cloud_imds_token" : tgt.process.cmdline contains:anycase "kubernetes.io/serviceaccount/token" ? "k8s_sa_token" : tgt.process.cmdline matches "(?i)[/\\\\]\\.aws[/\\\\]credentials" ? "aws_creds" : tgt.process.cmdline matches "(?i)[/\\\\]\\.kube[/\\\\]config" ? "kube_config" : tgt.process.cmdline matches "(?i)/proc/(?:\\d+|\\*|self)/environ" ? "proc_environ" : tgt.process.cmdline matches "(?i)\\.(?:git-credentials|npmrc|pypirc|netrc)" ? "dev_rc_creds" : "ssh_keys")
+| let secret_store = (tgt.process.cmdline matches "(?i)(?:169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)" ? "cloud_imds_token" : tgt.process.cmdline contains:anycase "kubernetes.io/serviceaccount/token" ? "k8s_sa_token" : tgt.process.cmdline matches "(?i)[/\\\\]\\.aws[/\\\\]credentials" ? "aws_creds" : tgt.process.cmdline matches "(?i)(?:[/\\\\]\\.azure[/\\\\]accessTokens\\.json|msal_token_cache\\.json)" ? "azure_cli_creds" : tgt.process.cmdline matches "(?i)[/\\\\]\\.kube[/\\\\]config" ? "kube_config" : tgt.process.cmdline matches "(?i)/proc/(?:\\d+|\\*|self)/environ" ? "proc_environ" : tgt.process.cmdline contains:anycase "/etc/shadow" ? "etc_shadow" : tgt.process.cmdline matches "(?i)\\.(?:git-credentials|npmrc|pypirc|netrc|pgpass|my\\.cnf)" ? "dev_db_creds" : "ssh_keys")
 | let is_direct_token = (secret_store == "cloud_imds_token" OR secret_store == "k8s_sa_token") ? 1 : 0
 | group hits = count(), distinct_stores = estimate_distinct(secret_store), direct_token_hits = sum(is_direct_token) by endpoint.name, tgt.process.user, tb
 | filter distinct_stores >= 2 OR direct_token_hits >= 1
 | sort -distinct_stores, -direct_token_hits
+
+// T2-H. Singularity Data Lake PowerQuery: Machine-Speed Internal Lateral Movement Fan-Out (SMB/WinRM/WMI/RDP/SSH >= 4 Peers in 2m)
+//       (Catches post-compromise credential replay across internal RFC1918 subnets; excludes AD/DFSR/SCCM/Tanium/scanner daemons)
+event.type == "IP Connect"
+| filter dst.port.number in (445, 5985, 5986, 135, 3389, 22)
+| filter dst.ip.address matches "^(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2[0-9]|3[0-1])\\.)"
+| filter NOT (src.process.name in:anycase ("System", "lsass.exe", "dfsrs.exe", "ccmexec.exe", "nessusd", "taniumclient.exe"))
+| let tb = timebucket(event.time, "2m")
+| group conn_count = count(), distinct_targets = estimate_distinct(dst.ip.address), distinct_ports = estimate_distinct(dst.port.number) by endpoint.name, src.process.name, tb
+| filter distinct_targets >= 4
+| sort -distinct_targets, -conn_count
+
+// T2-I. Post-Compromise Living-off-the-Land Lateral Execution, Host Persistence & Container Escape (Linux + Windows)
+//       (Covers Impacket remote exec, automated SSH pivots, WMIC/WinRS/PsExec, SSH key backdoors, UID-0 root, volatile cron/schtasks/Run/sc, & nsenter/docker.sock breakout)
+event.type == "Process Creation" AND
+NOT tgt.process.name in:anycase ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim") AND (
+  tgt.process.cmdline matches "(?i)\\b(?:wmiexec|smbexec|atexec|psexec|dcomexec)\\.py\\b" OR
+  tgt.process.cmdline matches "(?i)\\bsshpass\\s+-p\\b" OR
+  (tgt.process.cmdline contains:anycase "StrictHostKeyChecking=no" AND tgt.process.cmdline contains:anycase "UserKnownHostsFile=/dev/null") OR
+  (tgt.process.cmdline matches "(?i)\\bwmic(?:\\.exe)?\\s+/node:" AND tgt.process.cmdline contains:anycase "process call create") OR
+  tgt.process.cmdline matches "(?i)\\bwinrs(?:\\.exe)?\\s+-r:" OR
+  (tgt.process.cmdline contains:anycase "psexec" AND tgt.process.cmdline contains:anycase "-accepteula") OR
+  (tgt.process.cmdline contains:anycase "authorized_keys" AND (tgt.process.cmdline contains:anycase ">>" OR tgt.process.cmdline matches "(?i)\\bssh-(?:rsa|ed25519)|ecdsa-sha2")) OR
+  (tgt.process.cmdline matches "(?i)\\buseradd\\b" AND tgt.process.cmdline matches "(?i)(?:^|\\s)-o(?:\\s|$)" AND tgt.process.cmdline matches "(?i)(?:^|\\s)-u\\s*0(?:\\s|$)") OR
+  (tgt.process.cmdline matches "(?i)\\bnsenter\\b" AND tgt.process.cmdline matches "(?i)(?:--target|-t)\\s*=*\\s*1(?:\\s|$)") OR
+  (tgt.process.cmdline contains:anycase "docker.sock" AND tgt.process.cmdline contains:anycase "--privileged") OR
+  tgt.process.cmdline matches "(?i)\\bchroot\\s+/host\\b" OR
+  (tgt.process.cmdline matches "(?i)\\bcrontab\\b|/etc/cron" AND tgt.process.cmdline matches "(?i)(?:/tmp/|/var/tmp/|/dev/shm/|curl\\s[^\\r\\n|]{0,80}\\|\\s*(?:ba)?sh|base64\\s+-d)") OR
+  (tgt.process.cmdline matches "(?i)\\bschtasks(?:\\.exe)?\\s+/create\\b" AND tgt.process.cmdline matches "(?i)(?:\\\\Temp\\\\|\\\\Users\\\\Public\\\\|\\\\ProgramData\\\\|-enc(?:odedcommand)?\\s|rundll32|mshta)") OR
+  (tgt.process.cmdline matches "(?i)\\breg(?:\\.exe)?\\s+add\\b" AND tgt.process.cmdline contains:anycase "CurrentVersion\\Run" AND tgt.process.cmdline matches "(?i)(?:\\\\Temp\\\\|\\\\Users\\\\Public\\\\|\\\\ProgramData\\\\|powershell|rundll32|mshta)") OR
+  (tgt.process.cmdline matches "(?i)\\bsc(?:\\.exe)?\\s+(?:\\\\\\\\[^\\s]+\\s+)?create\\b" AND tgt.process.cmdline contains:anycase "binPath" AND tgt.process.cmdline matches "(?i)(?:\\\\Temp\\\\|\\\\Users\\\\Public\\\\|cmd(?:\\.exe)?\\s+/c|powershell)")
+)
