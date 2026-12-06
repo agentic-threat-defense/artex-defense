@@ -200,7 +200,7 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | (ParentBaseFileName=/^(claude|codex|opencode|qwen-code|kimi-cli|hermes-agent|agent[-_]zero)(\.exe)?$/i
    OR CommandLine=/(shell-snapshots|claude_code_shell_launcher_script)/i)
 | (ImageFileName=/[\/\\](nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer)(\.exe)?$/i
-   OR CommandLine=/(?:^|[\s;&|'"\/\\])(nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound-(?:python|ce)|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer)(\.exe|\.py|\.rb|\.pl)?(?:\s|$|["';|&])/i
+   OR CommandLine=/(?:^|[\s;&|'"\/\\])(nmap|masscan|nuclei|sqlmap|ffuf|gobuster|chisel|ntlmrelayx|netexec|nxc|evil-winrm|certipy|bloodhound-(?:python|ce)|sharphound|rubeus|secretsdump|wpscan|nikto|msfconsole|coercer|hexstrike|kali-mcp|mcp-kali-server|pentest-mcp|nuclei-mcp|nmap-mcp|mergen-mcp)(\.exe|\.py|\.rb|\.pl)?(?:\s|$|["';|&])/i
    OR CommandLine=/(?:^|[\s"'\/\\])(responder[\/\\]responder\.py|coercer[\/\\]coercer\.py)(?:$|[\s"'])/i)
 | groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
@@ -222,7 +222,7 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | not ImageFileName=/[\/\\](kubelet|kube-proxy|containerd|prometheus|systemd|mssense\.exe)$/i
 | not CommandLine=/(?i)kubernetes\.io\/serviceaccount\/(ca\.crt|namespace)/
 | not (CommandLine=/(?i)metadata\.google\.internal/ AND NOT CommandLine=/(?i)(service-accounts|\/token\b|ssh-keys|kube-env|recursive=true|iam\/security-credentials)/)
-| CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.azure[\/\\]accessTokens\.json|msal_token_cache\.json|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/proc\/(\d+|\*|self)\/environ|\/etc\/shadow|\.(git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)|[\/\\]\.ssh[\/\\]id_(rsa|ed25519)|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal|comsvcs\.dll|hklm\\(?:sam|system|security)|vaultcmd)/
+| CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.azure[\/\\]accessTokens\.json|msal_token_cache\.json|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/proc\/(\d+|\*|self)\/environ|\/etc\/shadow|claude_desktop_config\.json|[\/\\]\.cursor[\/\\]mcp\.json|[\/\\]\.claude[\/\\]settings(?:\.local)?\.json|[\/\\]\.codex[\/\\]config\.toml|\.(git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)|[\/\\]\.ssh[\/\\]id_(rsa|ed25519)|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal|comsvcs\.dll|hklm\\(?:sam|system|security)|vaultcmd)/
 | case {
     CommandLine=/(?i)(169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal)/ | store:="cloud_imds_token" | direct:=1;
     (CommandLine=/(?i)comsvcs\.dll/ AND CommandLine=/(?i)minidump/) OR CommandLine=/(?i)\breg(\.exe)?\s+save\s+hklm\\(sam|system|security)\b/ OR (CommandLine=/(?i)\bvaultcmd\b/ AND CommandLine=/(?i)\/listcreds\b/) | store:="win_cred_dump" | direct:=1;
@@ -232,6 +232,7 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
     CommandLine=/(?i)[\/\\]\.kube[\/\\]config/ | store:="kube_config" | direct:=0;
     CommandLine=/(?i)\/proc\/(\d+|\*|self)\/environ/ | store:="proc_environ" | direct:=0;
     CommandLine=/(?i)\/etc\/shadow/ | store:="etc_shadow" | direct:=0;
+    CommandLine=/(?i)(claude_desktop_config\.json|[\/\\]\.cursor[\/\\]mcp\.json|[\/\\]\.claude[\/\\]settings(?:\.local)?\.json|[\/\\]\.codex[\/\\]config\.toml)/ | store:="ai_mcp_creds" | direct:=0;
     CommandLine=/(?i)\.(git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)/ | store:="dev_db_creds" | direct:=0;
     CommandLine=/(?i)[\/\\]\.ssh[\/\\]id_(rsa|ed25519)/ | store:="ssh_keys" | direct:=0;
     * | store:="" | direct:=0

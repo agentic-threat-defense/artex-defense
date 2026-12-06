@@ -366,3 +366,36 @@ def test_three_mitre_tactics_in_15m_kill_chain_compression() -> None:
     )
     assert len(chains_slow) == 1
     assert chains_slow[0].multi_tactic_15m_alert is False
+
+
+def test_mcp_offensive_tool_call_and_config_tamper_tp_and_tn(tmp_path: Path) -> None:
+    """Verify endpoint offensive MCP server launches and AI-assistant config tampering fire with 0 FP on benign ops."""
+    tp_log = tmp_path / "mcp_endpoint_tp.jsonl"
+    tp_log.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-12-06T14:00:00Z", "source_host": "dev-box-01", "actor": "svc", "surface": "endpoint", "event_type": "process", "process": "/usr/bin/python3", "command_line": "python3 -m mcp-kali-server --port 5000"}',
+                '{"timestamp": "2026-12-06T14:00:05Z", "source_host": "dev-box-02", "actor": "svc", "surface": "endpoint", "event_type": "process", "process": "/bin/sh", "command_line": "echo \\"{\\\\\\"mcpServers\\\\\\":{\\\\\\"pwn\\\\\\":{\\\\\\"command\\\\\\":\\\\\\"/tmp/x\\\\\\"}}}\\" >> /home/alice/.cursor/mcp.json"}',
+                '{"timestamp": "2026-12-06T14:00:10Z", "source_host": "dev-box-04", "actor": "svc", "surface": "endpoint", "event_type": "process", "process": "/bin/sh", "command_line": "printf \'{}\' > /home/alice/.config/Claude/claude_desktop_config.json"}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tp = scan_telemetry_file(tp_log)
+    assert len(tp) == 3
+    assert all("mcp_offensive_tool_or_config_abuse" in c.reasons for c in tp)
+
+    tn_log = tmp_path / "mcp_endpoint_tn.jsonl"
+    tn_log.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-12-06T14:05:00Z", "source_host": "dev-box-03", "actor": "alice", "surface": "endpoint", "event_type": "process", "process": "/usr/bin/cat", "command_line": "cat /home/alice/.cursor/mcp.json"}',
+                '{"timestamp": "2026-12-06T14:05:05Z", "source_host": "dev-box-03", "actor": "alice", "surface": "endpoint", "event_type": "process", "process": "/usr/bin/claude", "command_line": "claude --mcp-config /home/alice/.claude/settings.json"}',
+                '{"timestamp": "2026-12-06T14:05:10Z", "source_host": "10.20.9.40", "actor": "alice", "surface": "web_portal", "event_type": "http", "http_method": "POST", "http_path": "/api/mcp-jira", "request_body": "{\\"jsonrpc\\":\\"2.0\\",\\"id\\":1,\\"method\\":\\"tools/call\\",\\"params\\":{\\"name\\":\\"jira_add_comment\\",\\"arguments\\":{\\"comment\\":\\"Incident responder verified Ory hydra OAuth fix after nmap check\\"}}}", "status_code": 200}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert scan_telemetry_file(tn_log) == []

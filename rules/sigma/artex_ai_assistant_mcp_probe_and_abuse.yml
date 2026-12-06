@@ -1,0 +1,46 @@
+title: Exposed AI Coding Assistant Secret Config or MCP Discovery Endpoint Probe
+id: 6d3b2c4e-9a41-4c9e-8b4d-1e7f90c1a028
+status: experimental
+description: >
+  Detects web/HTTP reconnaissance probing for exposed AI coding-assistant configuration dotfiles,
+  embedded MCP server credentials, and agent discovery manifests (.claude/settings.json,
+  .cursor/mcp.json, .cursorrules, .windsurfrules, claude_desktop_config.json, .mcp.json,
+  .codex/config.toml, .well-known/mcp.json, .well-known/agent.json). Intentionally excludes
+  repository Markdown files (CLAUDE.md/AGENTS.md) from single-hit web alerts to avoid FPs on
+  internal code hosts; correlate >= 2 distinct AI/MCP URIs in 5 minutes in SIEM hunts.
+references:
+  - https://www.ic3.gov/PSA/2026/PSA261205
+  - https://github.com/ThreatDefence/agentic-attack-detections
+  - https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting
+author: ARTEX Defensive Research Workbench
+date: 2026-12-06
+modified: 2026-12-06
+tags:
+  - attack.reconnaissance
+  - attack.credential_access
+  - attack.t1595.003
+  - attack.t1552.001
+logsource:
+  category: webserver
+detection:
+  selection_ai_mcp_dotfiles:
+    c-uri|contains:
+      - '/.claude/settings.json'
+      - '/.claude/settings.local.json'
+      - '/.cursor/mcp.json'
+      - '/.cursorrules'
+      - '/.windsurfrules'
+      - '/claude_desktop_config.json'
+      - '/.mcp.json'
+      - '/.codex/config.toml'
+      - '/.well-known/mcp.json'
+      - '/.well-known/agent.json'
+  filter_template_examples:
+    c-uri|contains:
+      - '.example'
+      - '.sample'
+      - '.template'
+  condition: selection_ai_mcp_dotfiles and not filter_template_examples
+falsepositives:
+  - Authorized external attack-surface scanners checking for exposed developer dotfiles or MCP manifests (exclude scanner IPs).
+level: medium

@@ -19,14 +19,14 @@
   - Databricks / Spark SQL: `rules/queries/databricks_durable_aof_detections.sql`
   - Elastic ES|QL (ECS): `rules/queries/elastic_durable_aof_esql.esql`
 - **Auto-compiled pySigma packs (validated 0 schema errors via `artex-hunt sigma-compile`):**
-  - `rules/queries/compiled_sigma/compiled_esql_ecs.esql` (24 rules)
-  - `rules/queries/compiled_sigma/compiled_lucene_ecs.lucene` (24 rules)
-  - `rules/queries/compiled_sigma/compiled_kusto_generic.kql` (24 rules)
+  - `rules/queries/compiled_sigma/compiled_esql_ecs.esql` (25 rules)
+  - `rules/queries/compiled_sigma/compiled_lucene_ecs.lucene` (25 rules)
+  - `rules/queries/compiled_sigma/compiled_kusto_generic.kql` (25 rules)
   - `rules/queries/compiled_sigma/compiled_kusto_mde_xdr.kql` (10 endpoint rules)
   - `rules/queries/compiled_sigma/compiled_kusto_sentinel_asim.kql` (10 endpoint rules)
-  - `rules/queries/compiled_sigma/compiled_crowdstrike_logscale.cql` (24 rules)
+  - `rules/queries/compiled_sigma/compiled_crowdstrike_logscale.cql` (25 rules)
   - `rules/queries/compiled_sigma/compiled_sentinelone_s1ql.s1ql` (10 endpoint rules)
-  - `rules/queries/compiled_sigma/compiled_splunk_spl.spl` (24 rules)
+  - `rules/queries/compiled_sigma/compiled_splunk_spl.spl` (25 rules)
 - **YARA (Standard/Tenable + GTI Enterprise Livehunt & Retrohunt — syntax verified):**
   - `rules/yara/artex_scopeweaver_artifacts.yar` (standard YARA — zero `vt`/`pe` imports; Tenable VM & local scanner compatible)
   - `rules/yara/gti_livehunt_artex_payloads_transcripts.yar`

@@ -138,7 +138,7 @@ process where event.type == "start" and
   (process.parent.name : ("claude", "claude.exe", "codex", "codex.exe", "opencode", "opencode.exe", "qwen-code", "kimi-cli", "hermes-agent", "agent-zero") or
    process.command_line : ("*shell-snapshots*", "*claude_code_shell_launcher_script*")) and (
     process.name : ("nmap", "nmap.exe", "masscan", "nuclei", "nuclei.exe", "sqlmap", "ffuf", "gobuster", "chisel", "chisel.exe", "ntlmrelayx", "netexec", "nxc", "evil-winrm", "certipy", "bloodhound", "sharphound.exe", "rubeus.exe", "secretsdump", "wpscan", "nikto", "msfconsole", "coercer") or
-    process.command_line : ("*/Responder/Responder.py*", "*\\Responder\\Responder.py*", "*/Coercer/coercer.py*", "*\\Coercer\\coercer.py*", "*nmap *", "*sqlmap*", "*nuclei *", "*ntlmrelayx*", "*evil-winrm*", "*secretsdump*")
+    process.command_line : ("*/Responder/Responder.py*", "*\\Responder\\Responder.py*", "*/Coercer/coercer.py*", "*\\Coercer\\coercer.py*", "*nmap *", "*sqlmap*", "*nuclei *", "*ntlmrelayx*", "*evil-winrm*", "*secretsdump*", "*hexstrike*", "*kali-mcp*", "*mcp-kali-server*", "*pentest-mcp*", "*nuclei-mcp*", "*nmap-mcp*", "*mergen-mcp*")
   )
 
 // 6. [ES|QL — TIER 1] ArtexProbe / User-Agents / Bitrise Task-Iteration Probes / Task Spill Paths
@@ -263,6 +263,7 @@ process where event.type == "start" and
 //        cmd_low LIKE "*/.kube/config*" OR cmd_low LIKE "*\\\\.kube\\\\config*", "kube_config",
 //        cmd_low RLIKE ".*/proc/([0-9]+|\\*|self)/environ.*", "proc_environ",
 //        cmd_low LIKE "*/etc/shadow*", "etc_shadow",
+//        cmd_low LIKE "*claude_desktop_config.json*" OR cmd_low LIKE "*/.cursor/mcp.json*" OR cmd_low LIKE "*\\\\.cursor\\\\mcp.json*" OR cmd_low LIKE "*/.claude/settings*json*" OR cmd_low LIKE "*/.codex/config.toml*", "ai_mcp_creds",
 //        cmd_low LIKE "*.git-credentials*" OR cmd_low LIKE "*.npmrc*" OR cmd_low LIKE "*.pypirc*" OR cmd_low LIKE "*.netrc*" OR cmd_low LIKE "*.pgpass*" OR cmd_low LIKE "*.my.cnf*", "dev_db_creds",
 //        cmd_low LIKE "*/.ssh/id_rsa*" OR cmd_low LIKE "*/.ssh/id_ed25519*" OR cmd_low LIKE "*\\\\.ssh\\\\id_rsa*" OR cmd_low LIKE "*\\\\.ssh\\\\id_ed25519*", "ssh_keys",
 //        NULL
@@ -361,3 +362,34 @@ process where event.type == "start" and
 //   BY host_key, user_key, bucket = DATE_TRUNC(15 minutes, @timestamp)
 // | WHERE distinct_tactics >= 3
 // | SORT distinct_tactics DESC, hits DESC
+//
+// 14. [ES|QL — TIER 2] Web/Proxy Multi-Path AI Coding-Assistant Config & MCP/Model Endpoint Discovery Probe
+//     (Correlates >= 2 distinct AI assistant dotfiles or MCP/model discovery URIs from one external source IP within 5m;
+//      excludes single-file repository views like CLAUDE.md/AGENTS.md and .example/.sample/.template files)
+// FROM logs-nginx.*, logs-apache.*, logs-proxy.*, logs-haproxy.*
+// | WHERE source.ip IS NOT NULL
+//   AND (url.path IS NOT NULL OR url.original IS NOT NULL)
+// | EVAL path_low = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+//        src_ip_str = TO_STRING(source.ip)
+// | WHERE NOT (path_low LIKE "*.example*" OR path_low LIKE "*.sample*" OR path_low LIKE "*.template*")
+//   AND (path_low LIKE "*/.claude/settings*"
+//        OR path_low LIKE "*claude_desktop_config.json*"
+//        OR path_low LIKE "*/.cursor/mcp.json*"
+//        OR path_low LIKE "*/.cursorrules*"
+//        OR path_low LIKE "*/.windsurfrules*"
+//        OR path_low LIKE "*/.mcp.json*"
+//        OR path_low LIKE "*/mcp.json*"
+//        OR path_low LIKE "*/.codex/config.toml*"
+//        OR path_low LIKE "*/.well-known/agent.json*"
+//        OR path_low LIKE "*/.well-known/mcp*"
+//        OR path_low LIKE "*/claude.md*"
+//        OR path_low LIKE "*/agents.md*"
+//        OR path_low LIKE "*/copilot-instructions.md*"
+//        OR path_low RLIKE ".*/(mcp|sse)(/.*)?")
+// | STATS
+//     hits = COUNT(*),
+//     distinct_paths = COUNT_DISTINCT(path_low),
+//     sample_paths = VALUES(path_low)
+//   BY src_ip_str, bucket = DATE_TRUNC(5 minutes, @timestamp)
+// | WHERE distinct_paths >= 2
+// | SORT distinct_paths DESC, hits DESC

@@ -221,7 +221,7 @@ DeviceProcessEvents
     or ProcessCommandLine has_any ("shell-snapshots", "claude_code_shell_launcher_script")
 | where FileName in~ ("nmap", "nmap.exe", "masscan", "nuclei", "nuclei.exe", "sqlmap", "ffuf", "gobuster", "chisel", "chisel.exe", "ntlmrelayx", "netexec", "nxc", "evil-winrm", "certipy", "bloodhound", "sharphound.exe", "rubeus.exe", "secretsdump", "wpscan", "nikto", "msfconsole", "coercer")
     or ProcessCommandLine matches regex @"(?i)(?:^|[\s""'/\\])(?:responder[/\\]responder\.py|coercer[/\\]coercer\.py)(?:$|[\s""'])"
-    or ProcessCommandLine matches regex @"(?i)\b(?:nmap|masscan|nuclei|sqlmap|ffuf|gobuster|ntlmrelayx|netexec|evil-winrm|certipy|secretsdump|wpscan|msfconsole)\b"
+    or ProcessCommandLine matches regex @"(?i)\b(?:nmap|masscan|nuclei|sqlmap|ffuf|gobuster|ntlmrelayx|netexec|evil-winrm|certipy|secretsdump|wpscan|msfconsole|hexstrike|kali-mcp|mcp-kali-server|pentest-mcp|nuclei-mcp|nmap-mcp|mergen-mcp)\b"
 | project Timestamp, DeviceName, AccountName, InitiatingProcessParentFileName, InitiatingProcessFileName, FileName, ProcessCommandLine
 
 // T2-I. Sentinel Entra ID AADServicePrincipalSignInLogs: Storm-0940 Zero-401 Pre-Authorized SP Multi-IP (/16 & IPv6 /48) Replay
@@ -346,6 +346,7 @@ DeviceProcessEvents
     ProcessCommandLine matches regex @"(?i)[/\\]\.kube[/\\]config", "kube_config",
     ProcessCommandLine matches regex @"(?i)/proc/(?:\d+|\*|self)/environ", "proc_environ",
     ProcessCommandLine has "/etc/shadow", "etc_shadow",
+    ProcessCommandLine matches regex @"(?i)claude_desktop_config\.json|[/\\]\.cursor[/\\]mcp\.json|[/\\]\.claude[/\\]settings(?:\.local)?\.json|[/\\]\.codex[/\\]config\.toml", "ai_mcp_creds",
     ProcessCommandLine matches regex @"(?i)\.(?:git-credentials|npmrc|pypirc|netrc|pgpass|my\.cnf)", "dev_db_creds",
     ProcessCommandLine matches regex @"(?i)[/\\]\.ssh[/\\]id_(?:rsa|ed25519)", "ssh_keys",
     ""

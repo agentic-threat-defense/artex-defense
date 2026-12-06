@@ -166,6 +166,9 @@ def test_zeek_script_decouples_c2_relays_and_bounds_notice_identifiers() -> None
     suri = (RULES_ROOT / "network" / "artex_edge_and_harness.rules").read_text(encoding="utf-8")
     assert "sid:9100028;" in suri, "Suricata pack must include sid:9100028 python-requests Go MITM header inversion rule"
     assert 'content:"Accept: */*|0d 0a|"; content:"Accept-Encoding: gzip, deflate"; distance:0;' in suri
+    assert "sid:9100029;" in suri and 'content:"tools/call";' in suri, "Suricata pack must include sid:9100029 MCP JSON-RPC offensive tool call"
+    assert "sid:9100030;" in suri and ".claude" in suri, "Suricata pack must include sid:9100030 exposed AI assistant config probe"
+    assert "AI_MCP_Config_Or_Endpoint_Probe" in text and "artex.ai_mcp_probe_uris" in text
 
 
 def _tier1_query_code(text: str) -> str:
@@ -774,6 +777,8 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
             "ta0006_credentialaccess",
             "ta0007_discovery",
             "ta0008_lateral_c2",
+            "claude_desktop_config.json",
+            "kali-mcp",
         ):
             assert required_tok in edr_txt, f"{edr_file}: Missing post-compromise parity token {required_tok!r}"
 

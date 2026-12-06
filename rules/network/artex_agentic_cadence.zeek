@@ -30,7 +30,8 @@ export {
         Agentic_Harness_UserAgent,
         Agentic_HTTP_Error_Burst,
         Agentic_ControlPlane_Or_Canary_URI,
-        Go_MITM_Header_Reserialization
+        Go_MITM_Header_Reserialization,
+        AI_MCP_Config_Or_Endpoint_Probe,
     };
 
     # Optional CyberStrikeAI ports (5001/tcp, 5002/tcp, 5003/tcp, 8082/tcp) can be appended via redef after baselining dev/proxy apps
@@ -61,6 +62,10 @@ export {
 
     const static_asset_uri_pattern: pattern =
         /(\/favicon\.ico|\.(png|jpe?g|gif|svg|ico|webp|avif|css|m?js|map|woff2?|ttf|eot|otf|webmanifest)(\?|$))/i &redef;
+
+    # AI coding-assistant config files & MCP/model discovery URIs (require >=2 distinct URIs in 60s to avoid single-doc repo FPs)
+    const ai_mcp_probe_uri_pattern: pattern =
+        /(^|\/)(\.claude\/settings(\.local)?\.json|claude_desktop_config\.json|\.cursor\/mcp\.json|\.cursorrules|\.windsurfrules|\.mcp\.json|mcp\.json|claude\.md|agents\.md|\.github\/copilot-instructions\.md|\.codex\/config\.toml|\.well-known\/(agent|mcp)\.json|\.well-known\/mcp($|\/|\?)|mcp($|\/|\?)|mcp-rest\/|sse($|\/|\?)|v1\/(models|assistants|chat\/completions|embeddings)|api\/(tags|ps)|gradio_api)/i &redef;
 
     # Populate with corporate user-workstation & approved AI gateway subnets so commercial LLM alerts focus on Server/DMZ
     const approved_llm_sources: set[subnet] = {} &redef;
@@ -102,6 +107,27 @@ event zeek_init()
                                   $src=key$host,
                                   $msg=fmt("Rapid HTTP 4xx error burst from %s (%.0f errors across %d distinct URIs in %s)", key$host, result["artex.http_4xx_errors"]$sum, uniq, error_burst_window),
                                   $identifier=fmt("%s|http_err_burst", key$host),
+                                  $suppress_for=15mins]);
+                          }]);
+
+    local r_mcp_uri = SumStats::Reducer($stream="artex.ai_mcp_probe_uris", $apply=set(SumStats::UNIQUE));
+    SumStats::create([$name="artex-ai-mcp-probe-burst",
+                      $epoch=60sec,
+                      $reducers=set(r_mcp_uri),
+                      $threshold_val(key: SumStats::Key, result: SumStats::Result) =
+                          {
+                          if ( "artex.ai_mcp_probe_uris" !in result )
+                              return 0.0;
+                          return result["artex.ai_mcp_probe_uris"]$unique + 0.0;
+                          },
+                      $threshold=2.0,
+                      $threshold_crossed(key: SumStats::Key, result: SumStats::Result) =
+                          {
+                          local uniq_mcp: count = result["artex.ai_mcp_probe_uris"]$unique;
+                          NOTICE([$note=AI_MCP_Config_Or_Endpoint_Probe,
+                                  $src=key$host,
+                                  $msg=fmt("Multi-path AI assistant config / MCP endpoint probe from %s (%d distinct URIs in 60s)", key$host, uniq_mcp),
+                                  $identifier=fmt("%s|ai_mcp_probe", key$host),
                                   $suppress_for=15mins]);
                           }]);
     }
@@ -213,6 +239,11 @@ event http_request(c: connection, method: string, original_URI: string, unescape
                 $msg=fmt("ARTEX/BLOODALCHEMY control-plane or canary HTTP URI from %s: %s", c$id$orig_h, original_URI),
                 $identifier=fmt("%s|artex_uri", c$id$orig_h),
                 $suppress_for=15mins]);
+        }
+    if ( ! (c$id$orig_h in http_error_ignore_sources) && (ai_mcp_probe_uri_pattern in original_URI || ai_mcp_probe_uri_pattern in unescaped_URI) )
+        {
+        local norm_mcp_uri = to_lower(split_string(unescaped_URI, /\?/)[0]);
+        SumStats::observe("artex.ai_mcp_probe_uris", [$host=c$id$orig_h], [$str=norm_mcp_uri]);
         }
     }
 

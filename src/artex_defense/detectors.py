@@ -204,6 +204,7 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "k8s_privileged_pod_staging": 90,
     "linux_fileless_memfd_or_kworker_masquerade": 90,
     "post_exploit_persistence_or_container_escape": 85,
+    "mcp_offensive_tool_or_config_abuse": 85,
     "dll_sideload_relocated_binary_with_config": 90,
     "cloud_ec2_role_external_replay": 90,
     "cloud_multi_identity_from_single_ip": 90,
@@ -310,6 +311,7 @@ MITRE_TACTIC_BY_REASON: dict[str, tuple[str, ...]] = {
     "known_artex_artifact": ("TA0002:Execution",),
     "ai_agent_spawns_offensive_tool": ("TA0002:Execution",),
     "post_exploit_persistence_or_container_escape": ("TA0003:Persistence", "TA0004:Privilege Escalation"),
+    "mcp_offensive_tool_or_config_abuse": ("TA0002:Execution", "TA0003:Persistence"),
     "idp_probe_registration_or_workflow_abuse": ("TA0003:Persistence",),
     "k8s_privileged_pod_staging": ("TA0004:Privilege Escalation",),
     "cloud_iam_privilege_burst": ("TA0004:Privilege Escalation",),
@@ -886,7 +888,41 @@ EC2_USERDATA_ACTION_RE = re.compile(r"(describeinstanceattribute.*userdata|userd
 SSM_SENSITIVE_ACTION_RE = re.compile(r"(sendcommand|getparametersbypath|getparameter.*withdecryption)", re.IGNORECASE)
 GRAPHQL_INTROSPECTION_RE = re.compile(r"(__schema|__type\b|introspectionquery)", re.IGNORECASE)
 AI_MCP_DISCOVERY_PATH_RE = re.compile(
-    r"(^|/)(?:mcp(?:/|$)|mcp-rest/|sse(?:/|$)|\.well-known/agent\.json|v1/models|api/tags|api/ps|gradio_api|v1/assistants)",
+    r"(^|/)(?:mcp(?:/|$)|mcp-rest/|sse(?:/|$)|\.well-known/(?:agent|mcp)\.json|\.well-known/mcp(?:/|$)|"
+    r"\.claude/settings(?:\.local)?\.json|claude_desktop_config\.json|\.cursor/mcp\.json|\.cursorrules|"
+    r"\.windsurfrules|\.mcp\.json|mcp\.json|claude\.md|agents\.md|\.github/copilot-instructions\.md|"
+    r"\.codex/config\.toml|v1/(?:models|assistants|chat/completions|embeddings)|api/tags|api/ps|gradio_api)",
+    re.IGNORECASE,
+)
+# Wire-level MCP JSON-RPC 2.0 offensive tool invocation (framework-agnostic, survives MCP server renaming)
+MCP_JSONRPC_MARKER_RE = re.compile(r'"jsonrpc"\s*:\s*"2\.0"', re.IGNORECASE)
+MCP_TOOLS_CALL_RE = re.compile(r'"method"\s*:\s*"tools/call"', re.IGNORECASE)
+MCP_OFFENSIVE_TOOL_NAME_RE = re.compile(
+    r'"(?:name|tool|command|cmd)"\s*:\s*"[^"]{0,120}(?:^|[^a-z0-9])'
+    r'(nmap|masscan|nuclei|sqlmap|ffuf|gobuster|feroxbuster|hydra|nikto|wpscan|netexec|nxc|'
+    r'evil-winrm|impacket|secretsdump|ntlmrelayx|certipy|bloodhound|metasploit|msfconsole|chisel|'
+    r'responder|coercer|subfinder|amass|dirsearch|crackmapexec)(?:$|[^a-z0-9])',
+    re.IGNORECASE,
+)
+AI_ASSISTANT_OWN_PROC_RE = re.compile(
+    r"(?:^|[/\\])(?:claude|cursor|codex|code)(?:\.exe)?$",
+    re.IGNORECASE,
+)
+# Endpoint offensive MCP server launches & unauthorized shell/script tampering with AI assistant MCP configs
+MCP_OFFENSIVE_SERVER_CMD_RE = re.compile(
+    r"\b(?:hexstrike|kali-mcp|mcp-kali-server|pentest-mcp|nuclei-mcp|nmap-mcp|mergen-mcp)\b",
+    re.IGNORECASE,
+)
+AI_ASSISTANT_CONFIG_PATH_RE = re.compile(
+    r"(?:claude_desktop_config\.json|\.cursor[/\\]mcp\.json|\.claude[/\\]settings(?:\.local)?\.json|\.codex[/\\]config\.toml)",
+    re.IGNORECASE,
+)
+AI_CONFIG_WRITE_TAMPER_RE = re.compile(
+    r"(?:>>|>\s*['\"]?[^\s]*(?:mcp\.json|claude_desktop_config\.json|settings(?:\.local)?\.json|config\.toml)|\btee\b|\bsed\s+-i\b|\bjq\b[^\r\n]*mcpServers|mcpServers)",
+    re.IGNORECASE,
+)
+AI_ASSISTANT_BENIGN_PROC_RE = re.compile(
+    r"(?:^|[/\\])(?:claude|cursor|codex|code|git|rg|grep|egrep|fgrep|cat|less|pytest|vim|nvim)(?:\.exe)?$",
     re.IGNORECASE,
 )
 # Behavioral process-tree signal (ThreatDefence v2.7.0 / v2.9.1 / v2.9.3): AI agent / coding harness shell spawning
@@ -2715,7 +2751,12 @@ def _inspect_window_signals(
             llm_idiom_types.add("structured_framing")
         if GENERIC_PROC_CHECK_RE.search(cmd_raw) and ev.get("dest_host"):
             proc_check_hosts.add(ev["dest_host"])
-        if not is_workstation and cmd_raw and LLM_API_KEY_HARVEST_RE.search(cmd_raw):
+        if (
+            not is_workstation
+            and cmd_raw
+            and not AI_ASSISTANT_OWN_PROC_RE.search(str(ev.get("process") or ""))
+            and LLM_API_KEY_HARVEST_RE.search(cmd_raw)
+        ):
             llm_key_harvest_hits += 1
             indicators.add(f"llm_api_key_harvest:{cmd_raw[:80]}")
         parent_raw = str(ev.get("parent_process") or "")
@@ -2747,6 +2788,26 @@ def _inspect_window_signals(
             ai_mcp_discovery_paths.add(_normalize_api_path(ev_path).lower())
             if (status in {200, 201, 202, 204, 401, 405}) or ev_method in {"POST", "PUT", "PATCH"}:
                 saw_ai_mcp_live_engagement = True
+
+        # Wire-level MCP JSON-RPC 2.0 offensive tool invocation (survives arbitrary MCP server renames)
+        if raw_body and MCP_JSONRPC_MARKER_RE.search(raw_body) and MCP_TOOLS_CALL_RE.search(raw_body):
+            m_mcp_tool = MCP_OFFENSIVE_TOOL_NAME_RE.search(raw_body)
+            if m_mcp_tool:
+                reasons.add("mcp_offensive_tool_or_config_abuse")
+                indicators.add(f"mcp_jsonrpc_offensive_tool:{m_mcp_tool.group(1).lower()}")
+
+        # Endpoint offensive MCP tool-server execution or unauthorized AI-assistant MCP config tampering
+        if ev.get("surface") == "endpoint":
+            ep_proc = ev.get("process", "").strip()
+            ep_cmd = ev.get("command_line", "").strip()
+            if ep_cmd and not AI_ASSISTANT_BENIGN_PROC_RE.search(ep_proc):
+                m_srv = MCP_OFFENSIVE_SERVER_CMD_RE.search(ep_cmd)
+                if m_srv:
+                    reasons.add("mcp_offensive_tool_or_config_abuse")
+                    indicators.add(f"mcp_offensive_server:{m_srv.group(0).lower()}")
+                elif AI_ASSISTANT_CONFIG_PATH_RE.search(ep_cmd) and AI_CONFIG_WRITE_TAMPER_RE.search(ep_cmd):
+                    reasons.add("mcp_offensive_tool_or_config_abuse")
+                    indicators.add(f"ai_assistant_config_tamper:{ep_cmd[:70]}")
 
         # FoxIO JA4 / JA4H stack whiplash tracking (normalized to JA4_b_JA4_c stack suffix)
         if ev.get("ja4"):

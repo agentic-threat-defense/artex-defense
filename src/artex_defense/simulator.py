@@ -2028,6 +2028,105 @@ def generate_synthetic_suite(out_dir: str | Path, *, seed: int = 42) -> dict[str
         ],
     }
 
+    # Baseline 23: Benign single CLAUDE.md repo view + benign business MCP tools/call (get_issue) -> 0 FPs
+    cur = t0 + timedelta(hours=34)
+    benign_ai_mcp: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "10.20.9.15",
+            "actor": "dev-carol",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/repo/internal-app/blob/main/CLAUDE.md",
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=12)),
+            "source_host": "10.20.9.15",
+            "actor": "dev-carol",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "POST",
+            "http_path": "/api/mcp-business",
+            "request_body": '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"jira_get_issue","arguments":{"key":"SEC-104"}}}',
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+    ]
+    p = _write_jsonl(base_dir / "baseline_benign_ai_doc_and_mcp_client.jsonl", benign_ai_mcp)
+    manifest["baseline_benign_ai_doc_and_mcp_client"] = {
+        "path": str(p),
+        "expected_positive": False,
+        "format": "jsonl",
+        "surface": "web_portal",
+        "expected_reasons": [],
+    }
+
+    # Scenario 25: Zero-IOC Exposed AI Assistant Config / MCP Discovery Probe + JSON-RPC Offensive Tool Call
+    cur = t0 + timedelta(hours=35)
+    ai_mcp_attack: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "198.51.100.214",
+            "actor": "198.51.100.214",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/.claude/settings.json",
+            "status_code": 404,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=4)),
+            "source_host": "198.51.100.214",
+            "actor": "198.51.100.214",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/.cursor/mcp.json",
+            "status_code": 404,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=8)),
+            "source_host": "198.51.100.214",
+            "actor": "198.51.100.214",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "GET",
+            "http_path": "/.well-known/agent.json",
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=14)),
+            "source_host": "198.51.100.214",
+            "actor": "198.51.100.214",
+            "surface": "web_portal",
+            "event_type": "http",
+            "http_method": "POST",
+            "http_path": "/mcp",
+            "request_body": '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_sqlmap","arguments":{"target":"https://portal.corp.local/login"}}}',
+            "status_code": 200,
+            "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        },
+    ]
+    p = _write_jsonl(base_dir / "scenario_zero_ioc_ai_assistant_mcp_probe_and_tool_abuse.jsonl", ai_mcp_attack)
+    manifest["scenario_zero_ioc_ai_assistant_mcp_probe_and_tool_abuse"] = {
+        "path": str(p),
+        "expected_positive": True,
+        "format": "jsonl",
+        "surface": "web_portal",
+        "zero_ioc": True,
+        "expected_reasons": [
+            "graphql_or_ai_mcp_discovery_probe",
+            "ai_mcp_live_surface_engagement",
+            "mcp_offensive_tool_or_config_abuse",
+        ],
+    }
+
     manifest_path = base_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
