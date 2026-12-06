@@ -779,6 +779,7 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
             "ta0008_lateral_c2",
             "claude_desktop_config.json",
             "kali-mcp",
+            "artex-auth-pentest",
         ):
             assert required_tok in edr_txt, f"{edr_file}: Missing post-compromise parity token {required_tok!r}"
 

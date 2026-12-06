@@ -56,7 +56,7 @@ KNOWN_ARTIFACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "artex_family_keyword",
         re.compile(
-            r"\b(artex|artex-enrich|artex-readonly|artex-worker|artex-audit|artex-pentest|"
+            r"\b(artex|artex-enrich|artex-readonly|artex-worker|artex-audit|artex-pentest|artex-auth-pentest|"
             r"artex-verify|artex-spawn|artex-agent|artex-judge-[a-z0-9_-]+|artex-i\d+-canary|"
             r"artexprobe|artex-probe|scopeweaver|antifox|pojun|forang|sco-fix2|guanlan\s*sec|"
             r"bloodalchemy|artex\s*mx|agent\s+security\s+workbench|tomicdd/artex|congdonglinux/artex|"
@@ -439,6 +439,7 @@ AGENTIC_USER_AGENTS: tuple[str, ...] = (
     "mozilla/5.0 (artex)",
     "mozilla/5.0 artex",
     "artex-authorized-pentest",
+    "artex-auth-pentest",
     "security-testing; authorized",
     "llmleak-redteam/",
     "authorized-security-research/",
@@ -489,6 +490,7 @@ EXPLICIT_FRAMEWORK_UAS: tuple[str, ...] = (
     "artexverify/",
     "mozilla/5.0 (artex)",
     "artex-authorized-pentest",
+    "artex-auth-pentest",
     "llmleak-redteam/",
     "authorized-security-research/",
     "authorized-exposure-audit/",

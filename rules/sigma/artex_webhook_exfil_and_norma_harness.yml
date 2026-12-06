@@ -42,6 +42,8 @@ detection:
       - 'artex-enrich/'
       - 'artex-readonly/'
       - 'ARTEX-worker/'
+      - 'artex-auth-pentest'
+      - 'artex-authorized-pentest'
       - 'artex-agent'
       - 'artex-judge-'
       - 'ArtexProbe'
