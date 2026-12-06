@@ -55,6 +55,11 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
   OR (CommandLine=/(?i)\bchisel\b/ AND CommandLine=/(?i)\bclient\b/)
   OR (CommandLine=/(?i)-server=\S+/ AND CommandLine=/(?i)-vkey=\S+/)
   OR (ImageFileName=/[\/\\]npc(\.exe)?$/i AND CommandLine=/(?i)-(?:server|config)=/)
+  OR (ImageFileName=/[\/\\](chmod|sh|bash)$/i AND CommandLine=/(?i)(\/tmp\/|\/var\/tmp\/|\/dev\/shm\/)/ AND CommandLine=/(?i)\bchmod\s+(?:[^\r\n;&|]{0,40})?(?:u?\+s|[46][0-7]{3})\b/)
+  OR ImageFileName=/(?i)(\/tmp\/|\/var\/tmp\/|\/dev\/shm\/)[^\s]*(rootsh|suidsh|pwnsh)/
+  OR (CommandLine=/(?i)comsvcs\.dll/ AND CommandLine=/(?i)minidump/)
+  OR CommandLine=/(?i)\breg(\.exe)?\s+save\s+hklm\\(sam|system|security)\b/
+  OR (CommandLine=/(?i)\bvaultcmd\b/ AND CommandLine=/(?i)\/listcreds\b/)
   OR ((ImageFileName=/[\/\\]vshell(\.exe)?$/i OR CommandLine=/(?i)\bvshell\b/) AND NOT (ImageFileName=/VanDyke\s+Software[\/\\]VShell/i OR CommandLine=/(?i)(VsDevShell|VisualStudio\.DevShell|VanDyke\s+Software[\/\\]VShell)/))
 | groupBy([ComputerName, ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), collect([TargetProcessId], limit=10), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
@@ -209,3 +214,27 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | CommandLine=/(?i)(csfalcon|falcon-sensor|crowdstrike|sentinelagent|windefend|cbdefense|sysmon)/
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hosts, order=asc)
+
+// T2-I. Post-Compromise Machine-Identity & Multi-Store Secret Harvesting Burst (FBI/IC3 I-120526-PSA)
+//       (Correlates >= 2 distinct local/cloud credential stores accessed within 60s OR direct cloud IMDS/Azure/GCP/K8s SA token grabs;
+//        uses O(n) RE2-safe case checks with zero backtracking wildcards; excludes benign K8s ca.crt/namespace & unchained GCP probes)
+#event_simpleName=ProcessRollup2
+| not ImageFileName=/[\/\\](kubelet|kube-proxy|containerd|prometheus|systemd|mssense\.exe)$/i
+| not CommandLine=/(?i)kubernetes\.io\/serviceaccount\/(ca\.crt|namespace)/
+| not (CommandLine=/(?i)metadata\.google\.internal/ AND NOT CommandLine=/(?i)(service-accounts|\/token\b|ssh-keys|kube-env|recursive=true|iam\/security-credentials)/)
+| CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/proc\/(\d+|\*|self)\/environ|\.(git-credentials|npmrc|pypirc|netrc)|[\/\\]\.ssh[\/\\]id_(rsa|ed25519)|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal|comsvcs\.dll|hklm\\(?:sam|system|security)|vaultcmd)/
+| case {
+    CommandLine=/(?i)(169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\.google\.internal)/ | store:="cloud_imds_token" | direct:=1;
+    (CommandLine=/(?i)comsvcs\.dll/ AND CommandLine=/(?i)minidump/) OR CommandLine=/(?i)\breg(\.exe)?\s+save\s+hklm\\(sam|system|security)\b/ OR (CommandLine=/(?i)\bvaultcmd\b/ AND CommandLine=/(?i)\/listcreds\b/) | store:="win_cred_dump" | direct:=1;
+    CommandLine=/(?i)kubernetes\.io\/serviceaccount\/token/ | store:="k8s_sa_token" | direct:=1;
+    CommandLine=/(?i)[\/\\]\.aws[\/\\]credentials/ | store:="aws_creds" | direct:=0;
+    CommandLine=/(?i)[\/\\]\.kube[\/\\]config/ | store:="kube_config" | direct:=0;
+    CommandLine=/(?i)\/proc\/(\d+|\*|self)\/environ/ | store:="proc_environ" | direct:=0;
+    CommandLine=/(?i)\.(git-credentials|npmrc|pypirc|netrc)/ | store:="dev_rc_creds" | direct:=0;
+    CommandLine=/(?i)[\/\\]\.ssh[\/\\]id_(rsa|ed25519)/ | store:="ssh_keys" | direct:=0;
+    * | store:="" | direct:=0
+  }
+| store!=""
+| bucket(span=60s, field=[aid, ComputerName, UserName], function=[count(as=hits), count(field=store, distinct=true, as=distinct_stores), sum(direct, as=direct_hits), collect([store], limit=8), collect([CommandLine], limit=10), collect([TargetProcessId], limit=10)])
+| distinct_stores >= 2 OR direct_hits >= 1
+| sort(distinct_stores, order=desc)

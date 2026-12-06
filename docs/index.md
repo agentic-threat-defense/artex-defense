@@ -26,7 +26,7 @@ All detection artifacts are maintained directly in the [`agentic-threat-defense/
 
 | Pack | Repository Location | Coverage |
 | :--- | :--- | :--- |
-| **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 21 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
+| **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 22 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
 | **Compiled & Durable SIEM / Lakehouse Queries** | [`rules/queries/`](../rules/queries/) | 8 precompiled Sigma packs (`compiled_sigma/`: Elastic ES\|QL & Lucene, Microsoft KQL/MDE/ASIM, CrowdStrike CQL, Splunk SPL, SentinelOne S1QL), 4 hand-crafted behavioral packs (`elastic_ech_eql.eql`, `microsoft_mde_kql.kql`, `crowdstrike_logscale_cql.cql`, `sentinelone_s1ql.s1ql`), and 3 portable Top-5 Durable Behavioral packs for **Splunk SPL** (`splunk_durable_aof_detections.spl`), **Databricks SQL** (`databricks_durable_aof_detections.sql`), and **Elastic ES\|QL** (`elastic_durable_aof_esql.esql`). |
 | **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 28 Suricata SIDs (`9100001`–`9100028`, incl. Go MITM header inversion) + 8 Zeek behavioral notices (HTTP 4xx calibration, Go MITM header re-serialization, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
 | **YARA Signatures** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX, ScopeWeaver, BLOODALCHEMY, and localized/adjacent AOF artifacts. |
@@ -47,7 +47,7 @@ python3 -m venv .venv
 # Run the offline automated test suite (parsers, Zero-IOC evasion, IdPs, IPFIX, Sigma)
 .venv/bin/pytest -v -m "not live"
 
-# Run the 42-dataset Precision/Recall evaluation harness
+# Run the 44-dataset Precision/Recall evaluation harness
 .venv/bin/artex-hunt eval
 
 # Stage 1 deterministic log scan (0 LLM tokens; optional allowlists & deception canaries)

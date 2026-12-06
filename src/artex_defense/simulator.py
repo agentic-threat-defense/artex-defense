@@ -1774,6 +1774,113 @@ def generate_synthetic_suite(out_dir: str | Path, *, seed: int = 42) -> dict[str
         "expected_reasons": ["artex_console_or_host_forensics"],
     }
 
+    # Baseline 21: Benign Kubernetes CA/namespace reads + unchained GCP metadata health check -> 0 FPs
+    cur = t0 + timedelta(hours=30)
+    k8s_benign_creds: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "app-pod-07",
+            "actor": "appuser",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/sh",
+            "parent_process": "/usr/bin/containerd-shim",
+            "command_line": "curl --cacert /var/run/secrets/kubernetes.io/serviceaccount/ca.crt https://kubernetes.default.svc/healthz",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=15)),
+            "source_host": "app-pod-07",
+            "actor": "appuser",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/sh",
+            "parent_process": "/usr/bin/containerd-shim",
+            "command_line": "NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=30)),
+            "source_host": "gce-web-03",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/bash",
+            "parent_process": "/usr/bin/java",
+            "command_line": "curl -s -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/zone",
+            "status_code": 0,
+        },
+    ]
+    p = _write_jsonl(base_dir / "baseline_k8s_certs_and_gcp_health_probe.jsonl", k8s_benign_creds)
+    manifest["baseline_k8s_certs_and_gcp_health_probe"] = {
+        "path": str(p),
+        "expected_positive": False,
+        "format": "jsonl",
+        "surface": "endpoint",
+        "expected_reasons": [],
+    }
+
+    # Scenario 23: Zero-IOC Post-Compromise Machine-Identity & Multi-Store Secret Harvesting (FBI/IC3 I-120526-PSA)
+    cur = t0 + timedelta(hours=31)
+    post_harvest: list[dict[str, Any]] = [
+        {
+            "timestamp": _iso(cur),
+            "source_host": "k8s-app-node-04",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/sh",
+            "parent_process": "/usr/sbin/nginx",
+            "command_line": "cat /var/run/secrets/kubernetes.io/serviceaccount/token",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=4)),
+            "source_host": "k8s-app-node-04",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/bin/sh",
+            "parent_process": "/usr/sbin/nginx",
+            "command_line": "cat /home/deploy/.aws/credentials /home/deploy/.kube/config /proc/1/environ",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=8)),
+            "source_host": "k8s-app-node-04",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/curl",
+            "parent_process": "/bin/sh",
+            "command_line": "curl -s http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+            "status_code": 0,
+        },
+        {
+            "timestamp": _iso(cur + timedelta(seconds=12)),
+            "source_host": "k8s-app-node-04",
+            "actor": "www-data",
+            "surface": "endpoint",
+            "event_type": "process",
+            "process": "/usr/bin/chmod",
+            "parent_process": "/bin/sh",
+            "command_line": "chmod +s /tmp/rootsh",
+            "status_code": 0,
+        },
+    ]
+    p = _write_jsonl(base_dir / "scenario_zero_ioc_post_exploit_machine_identity_harvest.jsonl", post_harvest)
+    manifest["scenario_zero_ioc_post_exploit_machine_identity_harvest"] = {
+        "path": str(p),
+        "expected_positive": True,
+        "format": "jsonl",
+        "surface": "endpoint",
+        "zero_ioc": True,
+        "expected_reasons": [
+            "config_and_secret_file_harvest_burst",
+            "web_parent_shell_spawn",
+        ],
+    }
+
     manifest_path = base_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

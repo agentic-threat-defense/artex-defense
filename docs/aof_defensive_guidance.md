@@ -125,6 +125,19 @@
 * **Govern Internal / Authorized AI Testing:**
   * Register authorized red-team/AppSec scanners (source IPs, maintenance windows, approved tools) in a SOC allowlist so unauthorized shadow deployments of ARTEX/Strix/CyberStrikeAI on internal cloud VMs or workstations trigger immediate investigation.
 
+### 4.4 Automated-Containment Readiness Matrix ("Defend at Machine Speed" — `FBI / IC3 I-120526-PSA` & Countershift)
+
+Per **FBI / IC3 `I-120526-PSA`** (2026-12-05) and the FBI **Countershift** campaign, human ticket queues cannot outpace sub-3-hour autonomous intrusions—especially once an agent lands post-compromise credentials or machine identities. Use the split below to decide which detections qualify for **pre-authorized automated containment** vs. **human-in-the-loop triage**:
+
+| Detection Family | Lane | Auto-Containment Safe? | Recommended Machine-Speed Action (Pre-Authorized SOAR / XDR) |
+| :--- | :---: | :---: | :--- |
+| **Passive Honey-Route / Honey-Token Tripwire** (unlinked routes, decoy credentials) | **Lane 1** | **Yes** | Instant WAF IP block / rate-limit + revoke decoy/associated session + P1 SOC alert. |
+| **Obfuscated IMDS SSRF & DNS-Rebinding (`dns.A == 169.254.169.254`)** | **Lane 1** | **Yes** | Block source IP at edge WAF + rotate host IAM instance-profile / pod credentials + snapshot workload. |
+| **Fileless `/memfd:` (non-`runc`), Fake `[kworker/...]`, Volatile `/tmp` SUID `rootsh`** | **Lane 1** | **Yes** | Automated EDR host network-isolation (preserving forensic memory/disk) + P1 IR escalation. |
+| **Confirmed Post-Exploit Tunnel / C2 (`frpc`/`npc`/`ligolo-agent`, ARTEX C2 domains)** | **Lane 1** | **Yes** | Automated EDR host containment + egress block on destination IP/domain. |
+| **Stolen Machine Identity / Cloud Key Burst (EC2 role external replay, `<5m` Key Vault dump, multi-store local secret sweep)** | **Lane 1** | **Yes (scoped)** | Automated temporary **credential/token revocation** (STS session revoke / SP secret disable / access-key quarantine) excluding allowlisted IaC/CSPM ARNs. |
+| **Web Error-Class Calibration, `JA4` Stack Whiplash, Console Ports, LLM Egress, Recon Bursts** | **Lane 2** | **No (Human / Step-Up)** | Route to LFO SOC hunt queue or progressive WAF JS/CAPTCHA step-up—**never** auto-isolate hosts or hard-block corporate NATs on Lane 2 alone. |
+
 ---
 
 ## 5. Ready-to-Deploy SIEM & EDR Hunt Snippets (Technical Appendix)
@@ -249,7 +262,7 @@ find /tmp /var/tmp /dev/shm -xdev -maxdepth 4 -type f -perm -4000 2>/dev/null
 
 See [REFERENCES_AND_ACKNOWLEDGMENTS.md](REFERENCES_AND_ACKNOWLEDGMENTS.md) for the complete bibliography and license attributions. Key primary sources cited in this guidance:
 
-* **FBI / IC3 (`FLASH-20261113-001`):** *Threat Overview of ARTEX Autonomous Penetration Testing Framework* (`https://www.ic3.gov/CSA/2026/261113.pdf`)
+* **FBI / IC3 (`FLASH-20261113-001` & `I-120526-PSA`):** *Threat Overview of ARTEX Autonomous Penetration Testing Framework* (`https://www.ic3.gov/CSA/2026/261113.pdf`) and *Cyber Actors Use Super Intelligence to Automate Attacks Against US Government and Private Sector* (`2026-12-05`, `https://www.ic3.gov/PSA/2026/PSA261205`)
 * **Microsoft Threat Intelligence (`2026-11-25`):** *What defenders need to know about ARTEX* (`https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/`)
 * **Merlon B.V., DIVD & NVISO (`DIVD-2026-00014`, `2026-11-24`, [EUPL-1.2](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12)):** *Project Fazant Forensics Report v1.5* (`https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf`)
 * **Wiz Research (`2026-11-25`):** *Inside Agentic Offensive Frameworks: Intent IDs* (`https://www.wiz.io/blog/agentic-offensive-frameworks-intent-ids-artex-cairn`)

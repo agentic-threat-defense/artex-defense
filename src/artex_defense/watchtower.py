@@ -144,6 +144,7 @@ DEFAULT_FEEDS: tuple[FeedSpec, ...] = (
     # National & International CERTs / Advisories (US, UK, EU, JP, AU, KR)
     FeedSpec("CISA Advisories", "https://www.cisa.gov/cybersecurity-advisories/all.xml"),
     FeedSpec("FBI IC3 CSA / FLASH", "https://www.ic3.gov/CSA/RSS"),
+    FeedSpec("FBI IC3 PSA", "https://www.ic3.gov/PSA/RSS"),
     FeedSpec("UK NCSC Threat Reports", "https://www.ncsc.gov.uk/api/1/services/v1/report-rss-feed.xml"),
     FeedSpec("CERT-EU Threat Intelligence", "https://cert.europa.eu/publications/threat-intelligence-rss"),
     FeedSpec("CERT-EU Security Advisories", "https://cert.europa.eu/publications/security-advisories-rss"),
@@ -163,6 +164,7 @@ WATCHTOWER_RELEVANCE_RE = re.compile(
     r"\bgoogtex\b|\bhekerai\b|\bvaptx\b|\barkanaai\b|"
     r"\bstrix\b.*\bagent|\bshannon\b.*\bagent|\breaper\b.*\bartex|hermes[-_ ]agent|agent[-_ ]zero|"
     r"\bcarbonato\b|qwen[-_ ]code|kimi[-_ ]cli|\bopencode\b|exploit_agent|storm-0940|"
+    r"super\s+intelligence[^\n]{0,60}(?:attack|cyber|automate)|\bcountershift\b|"
     r"storm-3358|onyx\s*sleet|pearl\s*sleet|salt\s*typhoon|crystal\s*typhoon|vapor\s*panda|madpot|openbullet|sub2api|xcai\.pro|lanmao666|"
     r"agentic\s+(?:attack|pentest|offensive|exploit|framework|intrusion)|"
     r"autonomous\s+(?:pentest|penetration|exploit|red\s*team|offensive)|"

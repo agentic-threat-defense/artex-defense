@@ -34,6 +34,24 @@ event.type == "Process Creation" AND
 tgt.process.cmdline contains:anycase ("sc query", "Get-Service", "tasklist", "systemctl status", "pgrep") AND
 tgt.process.cmdline contains:anycase ("SentinelAgent", "SentinelOne", "CSFalcon", "falcon-sensor", "CrowdStrike", "WinDefend", "Sysmon")
 
+// T1-D. Post-Compromise Linux Fileless `/memfd:`, `[kworker/...]` Masquerading, Volatile SUID Escalation, FRP/NPS Tunnels & Direct Credential Dumps
+//       (Closes post-compromise EDR parity gap & FBI/IC3 I-120526-PSA credential-dump coverage; excludes Docker/containerd `runc_cloned` memfd)
+event.type == "Process Creation" AND (
+  (tgt.process.image.path startsWith:anycase "/memfd:" AND NOT tgt.process.image.path matches "(?i)^/memfd:runc_cloned(?:$|[:\\s(])") OR
+  tgt.process.cmdline matches "(?i)^\\s*\\[kworker/[a-z0-9:._-]+\\](?:\\s|$)" OR
+  (tgt.process.name in:anycase ("chmod", "sh", "bash") AND
+   tgt.process.cmdline matches "(?i)(?:/tmp/|/var/tmp/|/dev/shm/)" AND
+   tgt.process.cmdline matches "(?i)\\bchmod\\s+(?:[^\\r\\n;&|]{0,40})?(?:u?\\+s|[46][0-7]{3})\\b") OR
+  tgt.process.image.path matches "(?i)(?:/tmp/|/var/tmp/|/dev/shm/)[^\\s]*(?:rootsh|suidsh|pwnsh)" OR
+  tgt.process.name in:anycase ("frpc", "frpc.exe") OR
+  tgt.process.cmdline matches "(?i)\\bfrpc\\.(?:toml|ini|ya?ml|json)\\b" OR
+  (tgt.process.cmdline matches "(?i)-server=\\S+" AND tgt.process.cmdline matches "(?i)-vkey=\\S+") OR
+  (tgt.process.name in:anycase ("npc", "npc.exe") AND tgt.process.cmdline matches "(?i)-(?:server|config)=") OR
+  (tgt.process.cmdline contains:anycase "comsvcs.dll" AND tgt.process.cmdline contains:anycase "minidump") OR
+  tgt.process.cmdline matches "(?i)\\breg(?:\\.exe)?\\s+save\\s+hklm\\\\(?:sam|system|security)\\b" OR
+  (tgt.process.cmdline contains:anycase "vaultcmd" AND tgt.process.cmdline contains:anycase "/listcreds")
+)
+
 
 // ============================================================================
 // TIER 2 — BEHAVIORAL & BASELINE-REQUIRED HUNTS (Expect Org-Specific Tuning)
@@ -99,3 +117,18 @@ NOT tgt.process.name in:anycase ("git", "git.exe", "rg", "rg.exe", "grep", "egre
   tgt.process.cmdline matches "(?i)(?:^|[\\s\"'/\\\\])(?:responder[/\\\\]responder\\.py|coercer[/\\\\]coercer\\.py)(?:$|[\\s\"'])" OR
   tgt.process.cmdline matches "(?i)\\b(?:nmap|masscan|nuclei|sqlmap|ffuf|gobuster|ntlmrelayx|netexec|evil-winrm|certipy|secretsdump|wpscan|msfconsole)\\b"
 )
+
+// T2-G. Singularity Data Lake PowerQuery: Post-Compromise Machine-Identity & Multi-Store Secret Harvesting (FBI/IC3 I-120526-PSA)
+//       (Fires on >= 2 distinct local/cloud secret stores touched in 60s OR direct cloud IMDS/Azure/GCP/K8s SA token grabs;
+//        excludes benign K8s ca.crt/namespace reads, container runtime daemons, and unchained GCP metadata.google.internal checks)
+event.type == "Process Creation"
+| filter NOT (tgt.process.name in:anycase ("kubelet", "kube-proxy", "containerd", "prometheus", "systemd", "MsSense.exe"))
+| filter NOT (tgt.process.cmdline contains:anycase ("kubernetes.io/serviceaccount/ca.crt", "kubernetes.io/serviceaccount/namespace"))
+| filter NOT (tgt.process.cmdline contains:anycase "metadata.google.internal" AND NOT tgt.process.cmdline contains:anycase ("service-accounts", "/token", "ssh-keys", "kube-env", "recursive=true", "iam/security-credentials"))
+| filter tgt.process.cmdline matches "(?i)(?:[/\\\\]\\.aws[/\\\\]credentials|[/\\\\]\\.kube[/\\\\]config|kubernetes\\.io/serviceaccount/token|/proc/(?:\\d+|\\*|self)/environ|\\.(?:git-credentials|npmrc|pypirc|netrc)|[/\\\\]\\.ssh[/\\\\]id_(?:rsa|ed25519)|169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)"
+| let tb = timebucket(event.time, "60s")
+| let secret_store = (tgt.process.cmdline matches "(?i)(?:169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|169\\.254\\.170\\.2|(?:^|[^\\d])28520391(?:66|70)(?:[^\\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254|metadata\\.google\\.internal)" ? "cloud_imds_token" : tgt.process.cmdline contains:anycase "kubernetes.io/serviceaccount/token" ? "k8s_sa_token" : tgt.process.cmdline matches "(?i)[/\\\\]\\.aws[/\\\\]credentials" ? "aws_creds" : tgt.process.cmdline matches "(?i)[/\\\\]\\.kube[/\\\\]config" ? "kube_config" : tgt.process.cmdline matches "(?i)/proc/(?:\\d+|\\*|self)/environ" ? "proc_environ" : tgt.process.cmdline matches "(?i)\\.(?:git-credentials|npmrc|pypirc|netrc)" ? "dev_rc_creds" : "ssh_keys")
+| let is_direct_token = (secret_store == "cloud_imds_token" OR secret_store == "k8s_sa_token") ? 1 : 0
+| group hits = count(), distinct_stores = estimate_distinct(secret_store), direct_token_hits = sum(is_direct_token) by endpoint.name, tgt.process.user, tb
+| filter distinct_stores >= 2 OR direct_token_hits >= 1
+| sort -distinct_stores, -direct_token_hits

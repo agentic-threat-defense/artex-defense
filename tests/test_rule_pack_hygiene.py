@@ -732,3 +732,38 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
         dtxt = (docs_root / doc_name).read_text(encoding="utf-8")
         assert str(suri_sids) in dtxt, f"docs/{doc_name}: Suricata SID count out of sync (expected {suri_sids})"
         assert str(zeek_notices) in dtxt, f"docs/{doc_name}: Zeek notice count out of sync (expected {zeek_notices})"
+
+    # 9. Post-compromise EDR parity across SentinelOne, MDE KQL, CrowdStrike LogScale CQL, and Elastic EQL/ES|QL
+    #    (Fileless /memfd:, [kworker/ masquerading, volatile /tmp SUID, FRP/NPS tunnels, LSASS/SAM dump, & machine-identity harvest)
+    for edr_file in (
+        "sentinelone_s1ql.s1ql",
+        "microsoft_mde_kql.kql",
+        "crowdstrike_logscale_cql.cql",
+        "elastic_ech_eql.eql",
+    ):
+        edr_txt = (
+            (RULES_ROOT / "queries" / edr_file)
+            .read_text(encoding="utf-8")
+            .lower()
+            .replace("\\/", "/")
+            .replace("\\.", ".")
+        )
+        for required_tok in (
+            "/memfd:",
+            "runc_cloned",
+            "[kworker/",
+            "frpc",
+            "rootsh",
+            "comsvcs.dll",
+            "vaultcmd",
+            "kubernetes.io/serviceaccount/token",
+            "ca.crt",
+            "oauth2/token",
+            "security-credentials",
+            "i-120526-psa",
+        ):
+            assert required_tok in edr_txt, f"{edr_file}: Missing post-compromise parity token {required_tok!r}"
+
+    # 10. FBI / IC3 I-120526-PSA & Countershift automated-containment matrix present in defensive guidance
+    guidance = (docs_root / "aof_defensive_guidance.md").read_text(encoding="utf-8")
+    assert "I-120526-PSA" in guidance and "Countershift" in guidance and "Lane 1" in guidance and "Lane 2" in guidance

@@ -46,6 +46,23 @@ sequence by source.ip with maxspan=20s
    url.path : ("*/.env", "*/admin/shell.php*", "*/shell.php*", "*/cmd.jsp*", "*/.git/config") and
    not url.path : ("*/.env.example*", "*/.env.sample*", "*/.env.template*")]
 
+// T1-D. [EQL] Post-Compromise Linux Fileless `/memfd:`, `[kworker/...]` Masquerading, Volatile SUID Escalation, FRP/NPS Tunnels & Credential Dumps
+//       (Closes post-compromise EDR parity gap & FBI/IC3 I-120526-PSA credential-dump coverage; excludes Docker/containerd `runc_cloned` memfd)
+process where event.type == "start" and (
+  (process.executable : "/memfd:*" and not process.executable : ("/memfd:runc_cloned", "/memfd:runc_cloned:*", "/memfd:runc_cloned (*")) or
+  process.command_line : "[kworker/*" or
+  (process.name : ("chmod", "sh", "bash") and
+   process.command_line : ("*/tmp/*", "*/var/tmp/*", "*/dev/shm/*") and
+   process.command_line : ("*chmod *+s*", "*chmod *4755*", "*chmod *4777*", "*chmod *6755*", "*chmod *4711*")) or
+  process.executable : ("/tmp/*rootsh*", "/var/tmp/*rootsh*", "/dev/shm/*rootsh*", "/tmp/*suidsh*", "/var/tmp/*suidsh*", "/dev/shm/*suidsh*", "/tmp/*pwnsh*", "/var/tmp/*pwnsh*", "/dev/shm/*pwnsh*") or
+  process.name : ("frpc", "frpc.exe") or
+  process.command_line : ("*frpc.toml*", "*frpc.ini*", "*frpc.yaml*", "*frpc.yml*", "*frpc.json*") or
+  (process.command_line : "*-server=*" and process.command_line : "*-vkey=*") or
+  (process.name : ("npc", "npc.exe") and process.command_line : ("*-server=*", "*-config=*")) or
+  (process.command_line : "*comsvcs.dll*" and process.command_line : "*minidump*") or
+  process.command_line : ("*reg *save *hklm\\sam*", "*reg *save *hklm\\system*", "*reg *save *hklm\\security*", "*vaultcmd*/listcreds*")
+)
+
 
 // ============================================================================
 // TIER 2 — BEHAVIORAL & BASELINE-REQUIRED HUNTS (Expect Org-Specific Tuning)
@@ -200,3 +217,47 @@ process where event.type == "start" and
 //   BY source.ip, bucket = DATE_TRUNC(30 minutes, @timestamp)
 // | WHERE distinct_sas >= 3 OR denied_apis >= 5 OR (denied_apis >= 3 AND secret_reads_ok >= 1)
 // | SORT distinct_sas DESC, denied_apis DESC, calls DESC
+//
+// 11. [ES|QL — TIER 2] Post-Compromise Machine-Identity & Multi-Store Secret Harvesting Burst (FBI/IC3 I-120526-PSA)
+//     (Correlates >= 2 distinct local/cloud credential stores accessed within 60s OR direct cloud IMDS/Azure/GCP/K8s SA token & LSASS/SAM dump;
+//      excludes benign K8s ca.crt/namespace reads, container/monitoring daemons, and unchained GCP metadata.google.internal health probes)
+// FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd-*
+// | WHERE process.command_line IS NOT NULL
+// | EVAL cmd_low = TO_LOWER(TO_STRING(process.command_line)),
+//        proc_low = TO_LOWER(COALESCE(TO_STRING(process.name), "")),
+//        host_key = COALESCE(TO_STRING(host.name), "unknown"),
+//        user_key = COALESCE(TO_STRING(user.name), "unknown")
+// | WHERE NOT proc_low IN ("kubelet", "kube-proxy", "containerd", "prometheus", "systemd", "mssense.exe")
+//   AND NOT (cmd_low LIKE "*kubernetes.io/serviceaccount/ca.crt*" OR cmd_low LIKE "*kubernetes.io/serviceaccount/namespace*")
+//   AND NOT (cmd_low LIKE "*metadata.google.internal*" AND NOT cmd_low RLIKE ".*(service\\-accounts|/token|ssh\\-keys|kube\\-env|recursive=true|iam/security\\-credentials).*")
+// | EVAL secret_store = CASE(
+//        cmd_low LIKE "*169.254.169.254/latest/meta-data/iam/security-credentials*"
+//          OR cmd_low LIKE "*169.254.169.254/metadata/identity/oauth2/token*"
+//          OR cmd_low LIKE "*169.254.170.2*"
+//          OR cmd_low RLIKE ".*(28520391(66|70)|0xa9fe(a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254).*"
+//          OR (cmd_low LIKE "*metadata.google.internal*" AND cmd_low RLIKE ".*(service\\-accounts|/token|ssh\\-keys|kube\\-env|recursive=true).*"), "cloud_imds_token",
+//        (cmd_low LIKE "*comsvcs.dll*" AND cmd_low LIKE "*minidump*")
+//          OR cmd_low RLIKE ".*reg(\\.exe)?[ ]+save[ ]+hklm\\\\(sam|system|security).*"
+//          OR (cmd_low LIKE "*vaultcmd*" AND cmd_low LIKE "*/listcreds*"), "win_cred_dump",
+//        cmd_low LIKE "*kubernetes.io/serviceaccount/token*", "k8s_sa_token",
+//        cmd_low LIKE "*/.aws/credentials*" OR cmd_low LIKE "*\\\\.aws\\\\credentials*", "aws_creds",
+//        cmd_low LIKE "*/.kube/config*" OR cmd_low LIKE "*\\\\.kube\\\\config*", "kube_config",
+//        cmd_low RLIKE ".*/proc/([0-9]+|\\*|self)/environ.*", "proc_environ",
+//        cmd_low LIKE "*.git-credentials*" OR cmd_low LIKE "*.npmrc*" OR cmd_low LIKE "*.pypirc*" OR cmd_low LIKE "*.netrc*", "dev_rc_creds",
+//        cmd_low LIKE "*/.ssh/id_rsa*" OR cmd_low LIKE "*/.ssh/id_ed25519*" OR cmd_low LIKE "*\\\\.ssh\\\\id_rsa*" OR cmd_low LIKE "*\\\\.ssh\\\\id_ed25519*", "ssh_keys",
+//        NULL
+//      ),
+//      is_direct_dump = CASE(
+//        secret_store IN ("cloud_imds_token", "win_cred_dump", "k8s_sa_token"), TO_LONG(1),
+//        TO_LONG(0)
+//      )
+// | WHERE secret_store IS NOT NULL
+// | STATS
+//     hits = COUNT(*),
+//     distinct_stores = COUNT_DISTINCT(secret_store),
+//     direct_dumps = SUM(is_direct_dump),
+//     stores = VALUES(secret_store),
+//     sample_cmds = VALUES(process.command_line)
+//   BY host_key, user_key, bucket = DATE_TRUNC(1 minute, @timestamp)
+// | WHERE distinct_stores >= 2 OR direct_dumps >= 1
+// | SORT distinct_stores DESC, direct_dumps DESC, hits ASC

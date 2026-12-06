@@ -70,6 +70,26 @@ union isfuzzy=true DeviceImageLoadEvents, DeviceFileEvents
     or FolderPath has_any (@"\ProgramData\artx5v\", "/artx5v/")
 | project Timestamp, DeviceName, ActionType, InitiatingProcessFileName, FileName, FolderPath
 
+// T1-F. MDE: Post-Compromise Linux Fileless `/memfd:`, `[kworker/...]` Masquerading, Volatile SUID Escalation, FRP/NPS Tunnels & Direct Credential Dumps
+//       (Closes post-compromise EDR parity gap & FBI/IC3 I-120526-PSA credential-dump coverage; excludes Docker/containerd `runc_cloned` memfd & kernel kthreadd PID 2)
+DeviceProcessEvents
+| where Timestamp > ago(7d)
+| where
+    (FolderPath startswith "/memfd:" and not(FolderPath matches regex @"(?i)^/memfd:runc_cloned(?:$|[:\s(])"))
+    or (ProcessCommandLine matches regex @"(?i)^\s*\[kworker/[a-z0-9:._-]+\](?:\s|$)" and InitiatingProcessId != 2)
+    or (FileName in~ ("chmod", "sh", "bash")
+        and ProcessCommandLine matches regex @"(?i)(?:/tmp/|/var/tmp/|/dev/shm/)"
+        and ProcessCommandLine matches regex @"(?i)\bchmod\s+(?:[^\r\n;&|]{0,40})?(?:u?\+s|[46][0-7]{3})\b")
+    or FolderPath matches regex @"(?i)(?:/tmp/|/var/tmp/|/dev/shm/)[^\s]*(?:rootsh|suidsh|pwnsh)"
+    or FileName in~ ("frpc", "frpc.exe")
+    or ProcessCommandLine matches regex @"(?i)\bfrpc\.(?:toml|ini|ya?ml|json)\b"
+    or (ProcessCommandLine matches regex @"(?i)-server=\S+" and ProcessCommandLine matches regex @"(?i)-vkey=\S+")
+    or (FileName in~ ("npc", "npc.exe") and ProcessCommandLine matches regex @"(?i)-(?:server|config)=")
+    or (ProcessCommandLine has "comsvcs.dll" and ProcessCommandLine has "MiniDump")
+    or ProcessCommandLine matches regex @"(?i)\breg(?:\.exe)?\s+save\s+hklm\\(?:sam|system|security)\b"
+    or (ProcessCommandLine has "vaultcmd" and ProcessCommandLine has "/listcreds")
+| project Timestamp, DeviceName, AccountName, InitiatingProcessFileName, FileName, FolderPath, ProcessCommandLine
+
 
 // ============================================================================
 // TIER 2 — BEHAVIORAL & BASELINE-REQUIRED HUNTS (Expect Org-Specific Tuning)
@@ -303,3 +323,39 @@ CloudAppEvents
 | where (RequestCount >= 100 and DistinctActions >= 10)
     or (DistinctApps >= 3 and DistinctActions >= 8 and RequestCount >= 40)
 | order by RequestCount desc, DistinctActions desc
+
+// T2-M. MDE DeviceProcessEvents: Post-Compromise Machine-Identity & Multi-Store Secret Harvesting Burst (FBI/IC3 I-120526-PSA)
+//       (Correlates >= 2 distinct local/cloud credential stores accessed within 60s OR direct cloud IMDS/Azure/GCP/K8s SA token grabs;
+//        excludes benign K8s ca.crt/namespace reads, container/monitoring daemons, and unchained GCP metadata.google.internal health probes)
+DeviceProcessEvents
+| where Timestamp > ago(7d)
+| where not(FileName in~ ("kubelet", "kube-proxy", "containerd", "prometheus", "systemd", "MsSense.exe"))
+| where not(ProcessCommandLine has_any ("kubernetes.io/serviceaccount/ca.crt", "kubernetes.io/serviceaccount/namespace"))
+| where not(ProcessCommandLine has "metadata.google.internal"
+            and not(ProcessCommandLine has_any ("service-accounts", "/token", "ssh-keys", "kube-env", "recursive=true", "iam/security-credentials")))
+| extend SecretStore = case(
+    ProcessCommandLine has_any ("169.254.169.254/latest/meta-data/iam/security-credentials", "169.254.169.254/metadata/identity/oauth2/token", "169.254.170.2")
+        or ProcessCommandLine matches regex @"(?i)(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|::ffff:a9fe:a9fe|fd00:ec2::254"
+        or (ProcessCommandLine has "metadata.google.internal" and ProcessCommandLine has_any ("service-accounts", "/token", "ssh-keys", "kube-env", "recursive=true")), "cloud_imds_token",
+    (ProcessCommandLine has "comsvcs.dll" and ProcessCommandLine has "MiniDump")
+        or ProcessCommandLine matches regex @"(?i)\breg(?:\.exe)?\s+save\s+hklm\\(?:sam|system|security)\b"
+        or (ProcessCommandLine has "vaultcmd" and ProcessCommandLine has "/listcreds"), "win_cred_dump",
+    ProcessCommandLine has "kubernetes.io/serviceaccount/token", "k8s_sa_token",
+    ProcessCommandLine matches regex @"(?i)[/\\]\.aws[/\\]credentials", "aws_creds",
+    ProcessCommandLine matches regex @"(?i)[/\\]\.kube[/\\]config", "kube_config",
+    ProcessCommandLine matches regex @"(?i)/proc/(?:\d+|\*|self)/environ", "proc_environ",
+    ProcessCommandLine matches regex @"(?i)\.(?:git-credentials|npmrc|pypirc|netrc)", "dev_rc_creds",
+    ProcessCommandLine matches regex @"(?i)[/\\]\.ssh[/\\]id_(?:rsa|ed25519)", "ssh_keys",
+    ""
+)
+| where isnotempty(SecretStore)
+| extend IsDirectTokenOrDump = SecretStore in ("cloud_imds_token", "win_cred_dump", "k8s_sa_token")
+| summarize
+    Hits = count(),
+    DistinctStores = dcount(SecretStore),
+    DirectTokenDumps = countif(IsDirectTokenOrDump),
+    Stores = make_set(SecretStore, 10),
+    SampleCmds = make_set(ProcessCommandLine, 10)
+    by DeviceName, AccountName, bin(Timestamp, 60s)
+| where DistinctStores >= 2 or DirectTokenDumps >= 1
+| order by DistinctStores desc, DirectTokenDumps desc, Hits asc

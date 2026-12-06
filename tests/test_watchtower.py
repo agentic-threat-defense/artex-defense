@@ -50,6 +50,7 @@ def test_validate_feed_url_enforces_https_and_strict_allowlist() -> None:
     validate_feed_url("https://unit42.paloaltonetworks.com/feed/")
     validate_feed_url("https://github.com/ThreatDefence/agentic-attack-detections/commits/main.atom")
     validate_feed_url("https://www.ic3.gov/CSA/RSS")
+    validate_feed_url("https://www.ic3.gov/PSA/RSS")
     validate_feed_url("https://www.rapid7.com/blog/rss/")
     validate_feed_url("https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/")
     validate_feed_url("https://www.ncsc.gov.uk/api/1/services/v1/report-rss-feed.xml")
@@ -79,6 +80,9 @@ def test_validate_feed_url_enforces_https_and_strict_allowlist() -> None:
     assert "https://github.com/Athar-HQ/Athar/commits/main.atom" in feed_urls
     assert "https://github.com/Athar-HQ/Athar/releases.atom" in feed_urls
     assert "https://github.com/BaaRai/ARTEX/releases.atom" in feed_urls
+    assert "https://www.ic3.gov/PSA/RSS" in feed_urls
+    assert WATCHTOWER_RELEVANCE_RE.search("Cyber Actors Use Super Intelligence to Automate Attacks Against US Government and Private Sector")
+    assert WATCHTOWER_RELEVANCE_RE.search("FBI launches 90-day Countershift campaign to defend at machine speed")
     assert WATCHTOWER_RELEVANCE_RE.search("BaaRai/ARTEX v0.7.0 adds artex-update-check User-Agent")
     assert WATCHTOWER_RELEVANCE_RE.search("Add AutoCVE and DeepAudit service fingerprint rules")
     assert WATCHTOWER_RELEVANCE_RE.search("GOOGTEX 자율 침투 테스트 콘솔 rebrand observed")
