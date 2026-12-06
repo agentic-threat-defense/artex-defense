@@ -18,6 +18,10 @@
 //     field names accordingly (e.g., `http.uri`, `http.status`, `byte`/`r_byte`).
 //   - In Elastic Discover, keep your Data View's auto-generated `FROM ...` line
 //     and paste starting at `| WHERE ...` below.
+//   - On Elastic Stack 9.5+ multi-index / 60-90d rollovers, prepend:
+//       `SET unmapped_fields = "nullify";`
+//     so optional columns absent from older/sibling indices evaluate to NULL
+//     rather than throwing `Unknown column`.
 // ============================================================================
 
 
@@ -29,20 +33,23 @@
 FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND source.ip IS NOT NULL
-  AND url.path IS NOT NULL
-| EVAL path_low = TO_LOWER(TO_STRING(url.path)),
-       full_low = TO_LOWER(COALESCE(TO_STRING(url.original), TO_STRING(url.path))),
+  AND (url.path IS NOT NULL OR url.original IS NOT NULL)
+| EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+       path_low = MV_FIRST(SPLIT(path_raw, "?")),
+       full_low = TO_LOWER(COALESCE(TO_STRING(url.original), TO_STRING(url.path), "")),
        method_up = TO_UPPER(COALESCE(TO_STRING(http.request.method), "GET")),
-       status_num = TO_INTEGER(http.response.status_code),
-       is_spec = path_low LIKE "*/openapi.json*"
+       status_num = TO_INTEGER(http.response.status_code)
+| WHERE NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
+| EVAL is_spec = path_low LIKE "*/openapi.json*"
               OR path_low LIKE "*/swagger*"
-              OR path_low LIKE "*/api-docs*"
-              OR path_low LIKE "*/graphql*",
-       is_write = method_up IN ("POST", "PUT", "PATCH", "DELETE"),
+              OR path_low LIKE "*/api-docs*",
+       is_write = method_up IN ("POST", "PUT", "PATCH", "DELETE")
+              AND NOT path_low RLIKE ".*/(graphql|search|query|filter|login|oauth|token|collect)(/.*)?",
        is_4xx = status_num >= 400 AND status_num < 500,
        is_2xx = status_num >= 200 AND status_num < 300,
        is_ssrf = full_low LIKE "*169.254.169.254*"
               OR full_low LIKE "*169.254.170.2*"
+              OR full_low LIKE "*100.100.100.200*"
               OR full_low LIKE "*metadata.google.internal*"
               OR full_low LIKE "*0xa9fea9fe*"
               OR full_low LIKE "*0xa9feaa02*"
@@ -51,6 +58,8 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
               OR full_low LIKE "*169.254.43518*"
               OR full_low LIKE "*::ffff:a9fe:a9fe*"
               OR full_low LIKE "*fd00:ec2::254*"
+              OR full_low LIKE "*169*254*.nip.io*"
+              OR full_low LIKE "*169*254*.sslip.io*"
               OR full_low RLIKE "(.*[/:@=?#\\&])?(2852039166|2852039170)([/:?#\\&].*)?"
 | STATS
     total_reqs = COUNT(*),
@@ -81,25 +90,33 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 7 days
   AND source.ip IS NOT NULL
-| EVAL path_low = TO_LOWER(COALESCE(TO_STRING(url.path), "")),
+| EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), "")),
        full_low = TO_LOWER(COALESCE(TO_STRING(url.original), TO_STRING(url.path), "")),
        ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), ""))
-| WHERE path_low IN (
+| WHERE path_raw IN (
       "/api/v1/internal/credential-export",
+      "/api/v1/internal/credential-export/",
       "/admin/backup/config.json",
-      "/api/v1/debug/tokens"
+      "/admin/backup/config.json/",
+      "/api/v1/debug/tokens",
+      "/api/v1/debug/tokens/"
     )
     OR full_low LIKE "*\\?artex=*"
     OR full_low LIKE "*&artex=*"
-    OR full_low RLIKE ".*(/inform/logger/|/function/(tasks|findings|traffic|workspace)|/_i[0-9]{2,6}_probe).*"
-    OR ua_low RLIKE ".*(norma/[0-9]|artex-(enrich|readonly|worker|audit|pentest|verify|spawn|selfupdate)|artex/1\\.0|artexprobe|cyberstrikeai|hexstrike).*"
+    OR full_low LIKE "*zz_no_such_user_*"
+    OR full_low LIKE "*zzq.nonexistent*"
+    OR full_low LIKE "*precheck.not-a-user*"
+    OR full_low LIKE "*artex_write_probe*"
+    OR full_low LIKE "*artex_persist_ok*"
+    OR full_low RLIKE ".*(/inform/logger/|/function/(tasks|findings|traffic|workspace)|/_i[0-9]{2,6}_probe|/i[0-9]{2,6}\\-probe).*"
+    OR ua_low RLIKE ".*(norma/[0-9]|norma\\-agent|artex\\-(enrich|readonly|worker|audit|pentest|auth\\-pentest|verify|spawn|selfupdate|agent|judge)|artex/[01]\\.[0-9]|artexprobe|scopeweaver|cyberstrikeai|hexstrike|llmleak\\-redteam/|authorized\\-(exposure\\-audit|security\\-research)).*"
 | STATS
     hits = COUNT(*),
-    distinct_paths = COUNT_DISTINCT(path_low),
+    distinct_paths = COUNT_DISTINCT(path_raw),
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
   BY source.ip, ua_low
-| SORT hits ASC
+| SORT last_seen DESC, hits DESC
 | LIMIT 100
 
 
@@ -135,60 +152,62 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
   BY source.ip, destination.ip, destination.port
-| SORT flows ASC
+| SORT rev_mb DESC, last_seen DESC
 | LIMIT 100
 
 
 // ============================================================================
 // 4. [ENDPOINT] Web / App / Ruby Runtime Spawning RCE or Staging Shell (LFO)
 //    (Covers IIS/Nginx/Apache/PHP-FPM/Tomcat/SQL/Ruby2Shell/Java/Node/Ruby.
-//     Filters to explicit post-exploitation/RCE/staging arguments BEFORE STATS
-//     so benign high-volume wrappers like Tenable.sc tar|gzip, ModSecurity hooks,
-//     JetBrains IDE terminals, and Tanium Comply CIS checks drop early.
+//     Filters process.name and process.parent.name BEFORE command-line regex
+//     evaluation so 60-90d retrohunts stay fast and drop benign high-volume
+//     wrappers like Tenable.sc tar|gzip, ModSecurity hooks, JetBrains IDEs,
+//     and Tanium Comply CIS checks early.
 //     Uses Lucene-safe token boundaries so rsync/async/dotnet/misc do not FP.)
 // ============================================================================
 FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND process.command_line IS NOT NULL
 | EVAL proc_low = TO_LOWER(COALESCE(TO_STRING(process.name), "")),
-       parent_low = TO_LOWER(COALESCE(TO_STRING(process.parent.name), "")),
-       cmd_low = TO_LOWER(TO_STRING(process.command_line)),
+       parent_low = TO_LOWER(COALESCE(TO_STRING(process.parent.name), ""))
+| WHERE proc_low IN ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash", "dash", "zsh")
+  AND (
+      parent_low IN (
+          "w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2",
+          "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe",
+          "puma", "unicorn", "unicorn_rails", "passenger", "gunicorn", "uvicorn",
+          "java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe",
+          "php", "php.exe", "ruby", "ruby.exe", "dotnet", "dotnet.exe"
+        )
+      OR parent_low RLIKE "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\.exe)?"
+      OR parent_low RLIKE "php[0-9.]+\\-fpm"
+  )
+| EVAL cmd_low = TO_LOWER(TO_STRING(process.command_line)),
        cmd_norm = REPLACE(TO_LOWER(TO_STRING(process.command_line)), "\"", " "),
        has_shell_chain = cmd_low LIKE "*;*"
                       OR cmd_low LIKE "*&*"
                       OR cmd_low LIKE "*|*"
                       OR cmd_low LIKE "*`*"
                       OR cmd_low LIKE "*$(*",
-       has_interactive_redir = cmd_norm RLIKE "(.*[/ '])?(bash|sh) +-i.*"
+       has_interactive_redir = cmd_norm RLIKE "(.*[/ '])?(bash|sh|dash|zsh) +\\-i.*"
                            AND (cmd_low LIKE "*>&*" OR cmd_low LIKE "*2>&1*" OR cmd_low LIKE "*<&*" OR cmd_low LIKE "*|*")
-| WHERE proc_low IN ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash")
-  AND (
-      parent_low IN (
-          "w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2",
-          "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe",
-          "puma", "unicorn", "unicorn_rails", "passenger",
-          "java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe",
-          "php", "php.exe", "ruby", "ruby.exe"
-        )
-      OR parent_low RLIKE "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\.exe)?"
-  )
-  AND NOT (parent_low IN ("java", "java.exe") AND cmd_low RLIKE ".*tanium.*client.*extensions.*comply.*runtime_support.*")
+| WHERE NOT (parent_low IN ("java", "java.exe") AND cmd_low RLIKE ".*tanium.*client.*extensions.*comply.*runtime_support.*")
   AND (
       has_interactive_redir
-      OR cmd_norm RLIKE "(.*[/ ';])?(whoami|nltest|sc(\\.exe)? +query|net(\\.exe)? +(user|group|localgroup)|(cat|head|tail|grep|awk|sed|cut) +.*/etc/(passwd|shadow)|certutil|bitsadmin|invoke-webrequest|iwr +https?:|-enc(odedcommand)? +|base64|(nc|ncat|socat) +|mkfifo|chmod +\\+x|(python3?|perl|ruby) +-[ce] +|php +-r +).*"
-      OR cmd_low RLIKE ".*(/dev/tcp/|169\\.254\\.169\\.254|169\\.254\\.170\\.2|0xa9fe(a9fe|aa02)|0xa9\\.0xfe\\.0xa9\\.0xfe|0251\\.0376\\.0251\\.0376|169\\.254\\.43518|::ffff:a9fe:a9fe|fd00:ec2::254|oast\\.(live|fun|me|pro|site|online)|interact\\.sh|dnslog\\.cn|webhook\\.site).*"
+      OR cmd_norm RLIKE "(.*[/ ';])?(whoami|nltest|sc(\\.exe)? +query|net(\\.exe)? +(user|group|localgroup)|(cat|head|tail|grep|awk|sed|cut) +.*/etc/(passwd|shadow)|certutil|bitsadmin|invoke\\-webrequest|iwr +https?:|\\-enc(odedcommand)? +|base64|(nc|ncat|socat) +|mkfifo|chmod +\\+x|(python3?|perl|ruby) +\\-[ce] *|php +\\-r +).*"
+      OR cmd_low RLIKE ".*(/dev/tcp/|169\\.254\\.169\\.254|169\\.254\\.170\\.2|100\\.100\\.100\\.200|0xa9fe(a9fe|aa02)|0xa9\\.0xfe\\.0xa9\\.0xfe|0251\\.0376\\.0251\\.0376|169\\.254\\.43518|::ffff:a9fe:a9fe|fd00:ec2::254|oast\\.(live|fun|me|pro|site|online)|interact\\.sh|dnslog\\.cn|webhook\\.site).*"
       OR cmd_low RLIKE "(.*[/:@=?#\\& '])?(2852039166|2852039170)([/:?#\\& '].*)?"
       OR (
           cmd_norm RLIKE "(.*[/ ';])?(curl|wget) +.*"
           AND NOT (
               cmd_low LIKE "*metadata.google.internal*"
               AND NOT has_shell_chain
-              AND NOT cmd_low RLIKE ".*(service-accounts|/token|ssh-keys|kube-env|recursive=true|iam/security-credentials).*"
+              AND NOT cmd_low RLIKE ".*(service\\-accounts|/token|ssh\\-keys|kube\\-env|recursive=true|iam/security\\-credentials).*"
           )
       )
     )
   AND NOT (
-      cmd_low RLIKE ".*invoke-webrequest +.*https?://(127\\.0\\.0\\.1|localhost)[:/].*"
+      cmd_low RLIKE ".*invoke\\-webrequest +.*https?://(127\\.0\\.0\\.1|localhost)[:/].*"
       AND NOT has_shell_chain
   )
 | STATS
@@ -197,7 +216,7 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
   BY process.parent.name, process.name, process.command_line
-| SORT hits ASC, hosts ASC
+| SORT last_seen DESC, hits ASC
 | LIMIT 100
 
 
@@ -205,14 +224,17 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
 // 5. [CLOUD IAM] AWS CloudTrail Stolen-Key Multi-Service Enum & Secret/DryRun Burst
 //    (Excludes authoritative AWS Web Console UI sessions via session_context
 //     creation_date + non-AKIA key check so stolen static AKIA keys or raw STS
-//     tokens without console session_context still fire; excludes IaC/CSPM roles.)
+//     tokens without console session_context still fire; excludes IaC/CSPM roles
+//     and AWSService internal principals.)
 // ============================================================================
 FROM logs-aws.cloudtrail-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND aws.cloudtrail.user_identity.arn IS NOT NULL
   AND source.ip IS NOT NULL
 | EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
+       id_type_low = TO_LOWER(COALESCE(TO_STRING(aws.cloudtrail.user_identity.type), "")),
        src_low = TO_LOWER(TO_STRING(source.ip)),
+       prov_low = TO_LOWER(COALESCE(TO_STRING(event.provider), "")),
        ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
        key_id = COALESCE(TO_STRING(aws.cloudtrail.user_identity.access_key_id), ""),
        err_str = COALESCE(TO_STRING(aws.cloudtrail.error_code), TO_STRING(error.code), ""),
@@ -229,6 +251,11 @@ FROM logs-aws.cloudtrail-*
        ),
        is_aws_internal_src = (src_low == "aws internal" OR src_low LIKE "*.amazonaws.com"),
        is_denied = err_str IN ("Client.DryRunOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Client.UnauthorizedOperation"),
+       is_high_val_svc = prov_low IN (
+           "iam.amazonaws.com", "sts.amazonaws.com", "secretsmanager.amazonaws.com",
+           "ssm.amazonaws.com", "kms.amazonaws.com", "ec2.amazonaws.com",
+           "s3.amazonaws.com", "lambda.amazonaws.com", "cloudtrail.amazonaws.com"
+       ),
        is_secret_read = (
            event.action == "GetSecretValue"
            OR (event.action IN ("GetParameter", "GetParameters", "GetParametersByPath") AND params_low LIKE "*withdecryption*true*")
@@ -236,11 +263,13 @@ FROM logs-aws.cloudtrail-*
        )
 | WHERE NOT is_console_session
   AND NOT is_aws_internal_src
+  AND id_type_low != "awsservice"
   AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|cloudcustodian|cloudsploit|securitymonkey|datadog|wiz|orca|prisma|cspm).*"
 | STATS
     calls = COUNT(*),
     distinct_services = COUNT_DISTINCT(event.provider),
     distinct_actions = COUNT_DISTINCT(event.action),
+    high_val_calls = COUNT(*) WHERE is_high_val_svc,
     denied_actions = COUNT_DISTINCT(event.action) WHERE is_denied,
     dryrun_hits = COUNT(*) WHERE err_str == "Client.DryRunOperation",
     cw_secret_hits = COUNT(*) WHERE event.action == "FilterLogEvents" AND params_low RLIKE ".*(password|akia|asia|secret|token|bearer).*",
@@ -251,7 +280,7 @@ FROM logs-aws.cloudtrail-*
 | WHERE cw_secret_hits >= 1
      OR dryrun_hits >= 4
      OR userdata_or_ssm >= 4
-     OR (distinct_services >= 4 AND distinct_actions >= 6)
+     OR (distinct_services >= 5 AND distinct_actions >= 6 AND high_val_calls >= 1)
      OR (denied_actions >= 4 AND (userdata_or_ssm >= 1 OR distinct_services >= 3))
 | SORT cw_secret_hits DESC, dryrun_hits DESC, distinct_services DESC, calls DESC
 | LIMIT 100
