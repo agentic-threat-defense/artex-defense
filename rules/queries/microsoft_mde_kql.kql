@@ -402,3 +402,63 @@ DeviceProcessEvents
 | summarize Hits = count(), Hosts = dcount(DeviceName), SampleHosts = make_set(DeviceName, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp)
     by InitiatingProcessFileName, FileName, ProcessCommandLine
 | order by Hits asc
+
+// T2-P. MDE XDR AlertInfo + AlertEvidence: 3+ MITRE ATT&CK Tactics Compressed Into 15 Minutes on One Device or Account
+//       (Native Defender XDR alert-layer meta-correlation: flags autonomous kill-chain velocity across >= 3 distinct tactics in 15m)
+AlertInfo
+| where Timestamp > ago(7d)
+| where isnotempty(Category) and Severity in ("Low", "Medium", "High")
+| join kind=inner (
+    AlertEvidence
+    | where Timestamp > ago(7d)
+    | extend EntityKey = coalesce(nullif(DeviceName, ""), nullif(AccountName, ""), nullif(RemoteIP, ""))
+    | where isnotempty(EntityKey)
+    | distinct AlertId, EntityKey, EntityType
+) on AlertId
+| summarize
+    AlertCount = dcount(AlertId),
+    DistinctTactics = dcount(Category),
+    Tactics = make_set(Category, 10),
+    Titles = make_set(Title, 10),
+    SpanSec = datetime_diff('second', max(Timestamp), min(Timestamp))
+    by EntityKey, bin(Timestamp, 15m)
+| where DistinctTactics >= 3
+| order by DistinctTactics desc, AlertCount desc
+
+// T2-Q. MDE DeviceProcessEvents: 3+ MITRE ATT&CK Behavioral Tactics Compressed Into 15 Minutes (Raw Telemetry Meta-Hunt)
+//       (Works even when vendor alert rules are disabled; catches Discovery + Credential Access + Persistence/Escape/Evasion/Lateral in 15m)
+DeviceProcessEvents
+| where Timestamp > ago(7d)
+| where not(FileName in~ ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim", "kubelet", "kube-proxy", "containerd", "prometheus", "systemd"))
+| where not(ProcessCommandLine has_any ("kubernetes.io/serviceaccount/ca.crt", "kubernetes.io/serviceaccount/namespace"))
+| extend Tactic = case(
+    ProcessCommandLine matches regex @"(?i)[/\\]\.aws[/\\]credentials|[/\\]\.azure[/\\]accessTokens\.json|msal_token_cache\.json|[/\\]\.kube[/\\]config|/proc/(?:\d+|\*|self)/environ|/etc/shadow|hklm\\(?:sam|system|security)"
+        or ProcessCommandLine has_any ("kubernetes.io/serviceaccount/token", "169.254.169.254/latest/meta-data/iam/security-credentials", "169.254.169.254/metadata/identity/oauth2/token", "secretsdump", "lsadump::", "sekurlsa::")
+        or (ProcessCommandLine has "comsvcs.dll" and ProcessCommandLine has "MiniDump")
+        or (ProcessCommandLine has "vaultcmd" and ProcessCommandLine has "/listcreds"), "TA0006_CredentialAccess",
+    ProcessCommandLine matches regex @"(?i)\bnsenter\b|\bchroot\s+/host\b|\bchmod\s+(?:[^\r\n;&|]{0,40})?(?:u?\+s|[46][0-7]{3})\b"
+        or (ProcessCommandLine has "docker.sock" and ProcessCommandLine has "--privileged")
+        or FolderPath matches regex @"(?i)(?:/tmp/|/var/tmp/|/dev/shm/)[^\s]*(?:rootsh|suidsh|pwnsh)", "TA0004_PrivEsc_Escape",
+    (ProcessCommandLine has "authorized_keys" and (ProcessCommandLine contains ">>" or ProcessCommandLine matches regex @"(?i)\bssh-(?:rsa|ed25519)|ecdsa-sha2"))
+        or ProcessCommandLine matches regex @"(?i)\bschtasks(?:\.exe)?\s+/create\b|\bcrontab\b|/etc/cron|\buseradd\b[^\r\n]{0,40}-o"
+        or ProcessCommandLine has @"CurrentVersion\Run", "TA0003_Persistence",
+    ProcessCommandLine matches regex @"(?i)\b(?:wmiexec|smbexec|atexec|psexec|dcomexec)\.py\b|\bsshpass\s+-p\b|\bwmic(?:\.exe)?\s+/node:|\bwinrs(?:\.exe)?\s+-r:"
+        or (ProcessCommandLine has "StrictHostKeyChecking=no" and ProcessCommandLine has "UserKnownHostsFile=/dev/null")
+        or ProcessCommandLine has_any ("evil-winrm", "netexec", "ligolo-agent", "proxychains", "frpc.toml", "frpc.ini")
+        or (ProcessCommandLine has "chisel" and ProcessCommandLine has "client"), "TA0008_Lateral_C2",
+    (FolderPath startswith "/memfd:" and not(FolderPath matches regex @"(?i)^/memfd:runc_cloned(?:$|[:\s(])"))
+        or (ProcessCommandLine matches regex @"(?i)^\s*\[kworker/[a-z0-9:._-]+\](?:\s|$)" and InitiatingProcessId != 2)
+        or ProcessCommandLine matches regex @"(?i)\bbase64\s+-d\b|(?:\s|^)-enc(?:odedcommand)?\s"
+        or (ProcessCommandLine has_any ("sc query", "Get-Service", "systemctl status") and ProcessCommandLine has_any ("CSFalcon", "falcon-sensor", "SentinelAgent", "WinDefend")), "TA0005_DefenseEvasion",
+    ProcessCommandLine matches regex @"(?i)\b(?:whoami|nltest|ipconfig|ifconfig|ip\s+(?:a|addr|route)|aws\s+sts|az\s+account|gcloud\s+auth|kubectl\s+get)\b", "TA0007_Discovery",
+    ""
+)
+| where isnotempty(Tactic)
+| summarize
+    Hits = count(),
+    DistinctTactics = dcount(Tactic),
+    Tactics = make_set(Tactic, 8),
+    SampleCmds = make_set(ProcessCommandLine, 10)
+    by DeviceName, AccountName, bin(Timestamp, 15m)
+| where DistinctTactics >= 3
+| order by DistinctTactics desc, Hits desc

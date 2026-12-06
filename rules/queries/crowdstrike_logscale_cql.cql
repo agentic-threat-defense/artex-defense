@@ -274,3 +274,23 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
   OR (CommandLine=/(?i)\bsc(\.exe)?\s+(\\\\[^\s]+\s+)?create\b/ AND CommandLine=/(?i)binPath/ AND CommandLine=/(?i)(\\Temp\\|\\Users\\Public\\|cmd(\.exe)?\s+\/c|powershell)/)
 | groupBy([ParentBaseFileName, ImageFileName, CommandLine], function=[count(as=hits), count(field=ComputerName, distinct=true, as=hosts), collect([ComputerName], limit=5), collect([TargetProcessId], limit=5), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
 | sort(hits, order=asc)
+
+// T2-L. 3+ MITRE ATT&CK Behavioral Tactics Compressed Into 15 Minutes on One Host/Account (Zero-IOC Velocity Meta-Hunt)
+//       (Catches autonomous offensive agents chaining >= 3 distinct tactics [Discovery, Credential Access, Persistence,
+//        PrivEsc/Escape, Defense Evasion, Lateral/C2] within 15m using O(n) RE2-safe case checks; excludes read-only dev tools)
+#event_simpleName=ProcessRollup2
+| not ImageFileName=/[\/\\](git|rg|grep|egrep|fgrep|pytest|vim|nvim|kubelet|kube-proxy|containerd|prometheus|systemd)(\.exe)?$/i
+| not CommandLine=/(?i)kubernetes\.io\/serviceaccount\/(ca\.crt|namespace)/
+| case {
+    CommandLine=/(?i)([\/\\]\.aws[\/\\]credentials|[\/\\]\.azure[\/\\]accessTokens\.json|msal_token_cache\.json|[\/\\]\.kube[\/\\]config|kubernetes\.io\/serviceaccount\/token|\/etc\/shadow|\/proc\/(\d+|\*|self)\/environ|169\.254\.169\.254\/(latest\/meta-data\/iam\/security-credentials|metadata\/identity\/oauth2\/token)|hklm\\(?:sam|system|security)|secretsdump|lsadump::|sekurlsa::)/ OR (CommandLine=/(?i)comsvcs\.dll/ AND CommandLine=/(?i)minidump/) OR (CommandLine=/(?i)\bvaultcmd\b/ AND CommandLine=/(?i)\/listcreds\b/) | tactic:="TA0006_CredentialAccess";
+    CommandLine=/(?i)(\bnsenter\b|\bchroot\s+\/host\b|\bchmod\s+(?:[^\r\n;&|]{0,40})?(?:u?\+s|[46][0-7]{3})\b)/ OR (CommandLine=/(?i)docker\.sock/ AND CommandLine=/(?i)--privileged/) OR ImageFileName=/(?i)(\/tmp\/|\/var\/tmp\/|\/dev\/shm\/)[^\s]*(rootsh|suidsh|pwnsh)/ | tactic:="TA0004_PrivEsc_Escape";
+    (CommandLine=/(?i)authorized_keys/ AND (CommandLine=/>>/ OR CommandLine=/(?i)\b(ssh-(rsa|ed25519)|ecdsa-sha2)/)) OR CommandLine=/(?i)(\bschtasks(\.exe)?\s+\/create\b|CurrentVersion\\Run|\bcrontab\b|\/etc\/cron)/ OR (CommandLine=/(?i)\buseradd\b/ AND CommandLine=/(?i)(?:^|\s)-o(?:\s|$)/) | tactic:="TA0003_Persistence";
+    CommandLine=/(?i)(\b(wmiexec|smbexec|atexec|psexec|dcomexec)\.py\b|\bsshpass\s+-p\b|\bwmic(\.exe)?\s+\/node:|\bwinrs(\.exe)?\s+-r:|evil-winrm|netexec|ligolo-agent|proxychains|\bfrpc\.(toml|ini|ya?ml|json)\b)/ OR (CommandLine=/(?i)StrictHostKeyChecking=no/ AND CommandLine=/(?i)UserKnownHostsFile=\/dev\/null/) OR (CommandLine=/(?i)\bchisel\b/ AND CommandLine=/(?i)\bclient\b/) | tactic:="TA0008_Lateral_C2";
+    (ImageFileName=/^\/memfd:/i AND NOT ImageFileName=/^\/memfd:runc_cloned(?:$|[:\s(])/i) OR CommandLine=/^\s*\[kworker\/[a-z0-9:._-]+\](?:\s|$)/i OR CommandLine=/(?i)(\bbase64\s+-d\b|-enc(odedcommand)?\s)/ OR (CommandLine=/(?i)(sc(\.exe)?\s+query|get-service|systemctl\s+status)/ AND CommandLine=/(?i)(csfalcon|falcon-sensor|sentinelagent|windefend)/) | tactic:="TA0005_DefenseEvasion";
+    CommandLine=/(?i)\b(whoami|nltest|ipconfig|ifconfig|ip\s+(a|addr|route)|aws\s+sts|az\s+account|gcloud\s+auth|kubectl\s+get)\b/ | tactic:="TA0007_Discovery";
+    * | tactic:=""
+  }
+| tactic!=""
+| bucket(span=15m, field=[aid, ComputerName, UserName], function=[count(as=hits), count(field=tactic, distinct=true, as=distinct_tactics), collect([tactic], limit=8), collect([CommandLine], limit=10), collect([TargetProcessId], limit=10)])
+| distinct_tactics >= 3
+| sort(distinct_tactics, order=desc)

@@ -771,6 +771,9 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
             "nsenter",
             "docker.sock",
             "schtasks",
+            "ta0006_credentialaccess",
+            "ta0007_discovery",
+            "ta0008_lateral_c2",
         ):
             assert required_tok in edr_txt, f"{edr_file}: Missing post-compromise parity token {required_tok!r}"
 

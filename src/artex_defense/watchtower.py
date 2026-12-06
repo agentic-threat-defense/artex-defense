@@ -396,7 +396,10 @@ def run_watchtower(
             except ValueError as exc:
                 feed_errors.append(f"{fp.stem}: {exc}")
     else:
-        headers = {"User-Agent": "artex-defense-watchtower/0.1 (defensive-rss-reader)"}
+        headers = {
+            "User-Agent": "artex-defense-watchtower/0.1 (defensive-rss-reader)",
+            "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8",
+        }
         def _fetch_bounded(client: httpx.Client, url: str) -> str:
             cur_url = url
             validate_feed_url(cur_url)

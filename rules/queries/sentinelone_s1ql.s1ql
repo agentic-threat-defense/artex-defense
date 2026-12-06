@@ -164,3 +164,16 @@ NOT tgt.process.name in:anycase ("git", "git.exe", "rg", "rg.exe", "grep", "egre
   (tgt.process.cmdline matches "(?i)\\breg(?:\\.exe)?\\s+add\\b" AND tgt.process.cmdline contains:anycase "CurrentVersion\\Run" AND tgt.process.cmdline matches "(?i)(?:\\\\Temp\\\\|\\\\Users\\\\Public\\\\|\\\\ProgramData\\\\|powershell|rundll32|mshta)") OR
   (tgt.process.cmdline matches "(?i)\\bsc(?:\\.exe)?\\s+(?:\\\\\\\\[^\\s]+\\s+)?create\\b" AND tgt.process.cmdline contains:anycase "binPath" AND tgt.process.cmdline matches "(?i)(?:\\\\Temp\\\\|\\\\Users\\\\Public\\\\|cmd(?:\\.exe)?\\s+/c|powershell)")
 )
+
+// T2-J. Singularity Data Lake PowerQuery: 3+ MITRE ATT&CK Tactics Compressed Into 15 Minutes on One Host/Account
+//       (Zero-IOC behavioral velocity meta-hunt: catches autonomous agents cycling across Discovery, Credential Access,
+//        Persistence, Privilege Escalation/Escape, Defense Evasion, & Lateral/C2 within 15m; excludes read-only dev tools)
+event.type == "Process Creation"
+| filter NOT (tgt.process.name in:anycase ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim", "kubelet", "kube-proxy", "containerd", "prometheus", "systemd"))
+| filter NOT (tgt.process.cmdline contains:anycase ("kubernetes.io/serviceaccount/ca.crt", "kubernetes.io/serviceaccount/namespace"))
+| let tactic = (tgt.process.cmdline matches "(?i)(?:[/\\\\]\\.aws[/\\\\]credentials|[/\\\\]\\.azure[/\\\\]accessTokens\\.json|msal_token_cache\\.json|[/\\\\]\\.kube[/\\\\]config|kubernetes\\.io/serviceaccount/token|/etc/shadow|/proc/(?:\\d+|\\*|self)/environ|comsvcs\\.dll|hklm\\\\(?:sam|system|security)|vaultcmd|169\\.254\\.169\\.254/(?:latest/meta-data/iam/security-credentials|metadata/identity/oauth2/token)|secretsdump|lsadump::|sekurlsa::)" ? "TA0006_CredentialAccess" : tgt.process.cmdline matches "(?i)(?:\\bnsenter\\b|docker\\.sock|chroot\\s+/host|\\bchmod\\s+(?:[^\\r\\n;&|]{0,40})?(?:u?\\+s|[46][0-7]{3})\\b|rootsh|suidsh)" ? "TA0004_PrivEsc_Escape" : tgt.process.cmdline matches "(?i)(?:authorized_keys|\\bschtasks(?:\\.exe)?\\s+/create\\b|CurrentVersion\\\\Run|\\bcrontab\\b|/etc/cron|\\buseradd\\b[^\\r\\n]{0,40}-o)" ? "TA0003_Persistence" : tgt.process.cmdline matches "(?i)(?:\\b(?:wmiexec|smbexec|atexec|psexec|dcomexec)\\.py\\b|\\bsshpass\\s+-p\\b|StrictHostKeyChecking=no|\\bwmic(?:\\.exe)?\\s+/node:|\\bwinrs(?:\\.exe)?\\s+-r:|evil-winrm|netexec|\\bchisel\\b|\\bfrpc\\b|ligolo-agent|proxychains)" ? "TA0008_Lateral_C2" : ((tgt.process.image.path startsWith:anycase "/memfd:" AND NOT tgt.process.image.path matches "(?i)^/memfd:runc_cloned(?:$|[:\\s(])") OR tgt.process.cmdline matches "(?i)(?:^\\s*\\[kworker/|base64\\s+-d|-enc(?:odedcommand)?\\s|(?:sc\\s+query|get-service|systemctl\\s+status)[^\\r\\n]{0,40}(?:csfalcon|falcon-sensor|sentinelagent|windefend))") ? "TA0005_DefenseEvasion" : tgt.process.cmdline matches "(?i)\\b(?:whoami|nltest|ipconfig|ifconfig|ip\\s+(?:a|addr|route)|aws\\s+sts|az\\s+account|gcloud\\s+auth|kubectl\\s+get)\\b" ? "TA0007_Discovery" : "")
+| filter tactic != ""
+| let tb = timebucket(event.time, "15m")
+| group hits = count(), distinct_tactics = estimate_distinct(tactic) by endpoint.name, tgt.process.user, tb
+| filter distinct_tactics >= 3
+| sort -distinct_tactics, -hits

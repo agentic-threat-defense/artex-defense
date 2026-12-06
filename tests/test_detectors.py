@@ -290,3 +290,79 @@ def test_baarai_artex_update_check_user_agent_tp_and_tn(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert scan_telemetry_file(tn_log) == []
+
+
+def test_three_mitre_tactics_in_15m_kill_chain_compression() -> None:
+    """Verify >=3 distinct MITRE ATT&CK tactics on one entity within 15m triggers multi_tactic_15m_alert."""
+    from datetime import datetime, timedelta, timezone
+
+    from artex_defense.detectors import (
+        MITRE_TACTIC_BY_REASON,
+        NON_TACTIC_MODIFIER_REASONS,
+        REASON_RISK_WEIGHTS,
+        correlate_kill_chains,
+    )
+    from artex_defense.schemas import CadenceStats, CandidateWindow
+
+    # Permanent invariant: zero dead/misspelled keys and 100% ATT&CK tactic coverage of non-modifier reasons
+    assert set(MITRE_TACTIC_BY_REASON).issubset(REASON_RISK_WEIGHTS), (
+        f"Dead/misspelled keys in MITRE_TACTIC_BY_REASON: {set(MITRE_TACTIC_BY_REASON) - set(REASON_RISK_WEIGHTS)}"
+    )
+    assert set(NON_TACTIC_MODIFIER_REASONS).issubset(REASON_RISK_WEIGHTS)
+    assert set(MITRE_TACTIC_BY_REASON).isdisjoint(NON_TACTIC_MODIFIER_REASONS)
+    unmapped = set(REASON_RISK_WEIGHTS) - NON_TACTIC_MODIFIER_REASONS - set(MITRE_TACTIC_BY_REASON)
+    assert not unmapped, f"Detector reasons missing from MITRE_TACTIC_BY_REASON: {sorted(unmapped)}"
+
+    t0 = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc)
+    cad = CadenceStats(event_count=5, window_seconds=10.0, events_per_minute=30.0)
+
+    def _win(wid: str, offset_min: float, reasons: list[str], tier: str = "alert") -> CandidateWindow:
+        st = t0 + timedelta(minutes=offset_min)
+        return CandidateWindow(
+            window_id=wid,
+            source_host="srv-app-04",
+            actor="www-data",
+            surface="endpoint",
+            start_time=st,
+            end_time=st + timedelta(seconds=10),
+            reasons=reasons,
+            risk_score=85 if tier == "alert" else 55,
+            alert_tier=tier,  # type: ignore[arg-type]
+            matched_indicators=[],
+            cadence=cad,
+            sample_events=[],
+        )
+
+    # 1. TP: 3 distinct tactics (Discovery + Credential Access + Lateral Movement) in 8 minutes -> multi_tactic_15m_alert=True
+    chains_tp = correlate_kill_chains(
+        [
+            _win("W1", 0.0, ["endpoint_compressed_recon_burst"]),
+            _win("W2", 4.0, ["config_and_secret_file_harvest_burst"]),
+            _win("W3", 8.0, ["agentic_lateral_fanout_smb_winrm"]),
+        ]
+    )
+    assert len(chains_tp) == 1
+    assert chains_tp[0].multi_tactic_15m_alert is True
+    assert "multi_tactic_15m_compression" in chains_tp[0].combined_reasons
+    assert len(chains_tp[0].tactics_involved) >= 3
+
+    # 2. TN-1: Only 2 distinct tactics in 5 minutes -> still links kill chain, but multi_tactic_15m_alert=False
+    chains_2tac = correlate_kill_chains(
+        [
+            _win("W1", 0.0, ["endpoint_compressed_recon_burst"]),
+            _win("W2", 5.0, ["config_and_secret_file_harvest_burst"]),
+        ]
+    )
+    assert len(chains_2tac) == 1
+    assert chains_2tac[0].multi_tactic_15m_alert is False
+
+    # 3. TN-2: 3 distinct tactics spread across 25 minutes (>15m) -> multi_tactic_15m_alert=False
+    chains_slow = correlate_kill_chains(
+        [
+            _win("W1", 0.0, ["endpoint_compressed_recon_burst"]),
+            _win("W2", 12.0, ["config_and_secret_file_harvest_burst"]),
+            _win("W3", 25.0, ["agentic_lateral_fanout_smb_winrm"]),
+        ]
+    )
+    assert len(chains_slow) == 1
+    assert chains_slow[0].multi_tactic_15m_alert is False

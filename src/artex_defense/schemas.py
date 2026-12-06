@@ -89,6 +89,8 @@ class KillChainStoryline(BaseModel):
     combined_reasons: list[str]
     combined_indicators: list[str]
     progression_summary: str
+    tactics_involved: list[str] = Field(default_factory=list)
+    multi_tactic_15m_alert: bool = False
 
 
 class TriageVerdict(BaseModel):

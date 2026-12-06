@@ -274,6 +274,95 @@ def compute_risk_score(reasons: list[str]) -> tuple[int, str]:
         return score, "hunt"
     return score, "info"
 
+
+# Pure statistical/cadence helper modifiers that amplify confidence but do not constitute
+# standalone MITRE ATT&CK tactics for 3-tactics-in-15m kill-chain compression.
+NON_TACTIC_MODIFIER_REASONS: frozenset[str] = frozenset(
+    {
+        "automated_error_retry_loop",
+        "machine_speed_burst",
+        "low_jitter_programmatic_cadence",
+        "think_act_bimodal_cadence",
+        "agentic_user_agent_burst",
+        "ua_diversity_on_errors",
+    }
+)
+
+# Canonical MITRE ATT&CK tactic mapping for machine-speed "3+ tactics in 15 minutes" kill-chain compression
+MITRE_TACTIC_BY_REASON: dict[str, tuple[str, ...]] = {
+    "spec_driven_api_targeting": ("TA0043:Reconnaissance",),
+    "graphql_or_ai_mcp_discovery_probe": ("TA0043:Reconnaissance",),
+    "ai_mcp_live_surface_engagement": ("TA0043:Reconnaissance",),
+    "edge_appliance_path_probe": ("TA0043:Reconnaissance",),
+    "unit42_agentic_canary_probe": ("TA0043:Reconnaissance",),
+    "idp_federated_trust_probe": ("TA0043:Reconnaissance",),
+    "web_error_handling_calibration": ("TA0043:Reconnaissance",),
+    "leaked_intent_id_sequence": ("TA0043:Reconnaissance",),
+    "web_error_correction_pivot": ("TA0001:Initial Access",),
+    "web_ssrf_or_upload_webshell": ("TA0001:Initial Access",),
+    "web_memory_corruption_crash_loop": ("TA0001:Initial Access",),
+    "edge_vpn_rapid_spray": ("TA0001:Initial Access",),
+    "jwt_alg_none_spray": ("TA0001:Initial Access",),
+    "canary_deception_tripwire": ("TA0001:Initial Access",),
+    "idp_spray_then_success": ("TA0001:Initial Access", "TA0006:Credential Access"),
+    "web_parent_shell_spawn": ("TA0002:Execution",),
+    "write_then_readback_verification": ("TA0002:Execution",),
+    "known_artex_artifact": ("TA0002:Execution",),
+    "ai_agent_spawns_offensive_tool": ("TA0002:Execution",),
+    "post_exploit_persistence_or_container_escape": ("TA0003:Persistence", "TA0004:Privilege Escalation"),
+    "idp_probe_registration_or_workflow_abuse": ("TA0003:Persistence",),
+    "k8s_privileged_pod_staging": ("TA0004:Privilege Escalation",),
+    "cloud_iam_privilege_burst": ("TA0004:Privilege Escalation",),
+    "linux_fileless_memfd_or_kworker_masquerade": ("TA0005:Defense Evasion",),
+    "dll_sideload_relocated_binary_with_config": ("TA0005:Defense Evasion",),
+    "edr_sensor_enumeration": ("TA0005:Defense Evasion",),
+    "touch_and_bail_edr_evasion": ("TA0005:Defense Evasion",),
+    "browser_ua_stack_impersonation": ("TA0005:Defense Evasion",),
+    "ja4_client_stack_whiplash": ("TA0005:Defense Evasion",),
+    "ja4_proxy_collapse_multi_ua": ("TA0005:Defense Evasion",),
+    "on_box_compiler_in_staging_path": ("TA0005:Defense Evasion",),
+    "distributed_proxy_pool_probe": ("TA0005:Defense Evasion",),
+    "malformed_llm_browser_ua_cluster": ("TA0005:Defense Evasion",),
+    "config_and_secret_file_harvest_burst": ("TA0006:Credential Access",),
+    "cloud_secret_search_or_dryrun_burst": ("TA0006:Credential Access",),
+    "cloud_sp_fail_to_vault_pivot": ("TA0006:Credential Access",),
+    "llm_api_key_harvesting": ("TA0006:Credential Access",),
+    "idp_mfa_fatigue_or_2fa_tampering": ("TA0006:Credential Access",),
+    "idp_sp_secret_guess_then_success": ("TA0006:Credential Access",),
+    "idp_sp_multi_ip_replay": ("TA0006:Credential Access",),
+    "multi_account_credential_spray": ("TA0006:Credential Access",),
+    "post_exploit_ad_or_followon_c2": ("TA0006:Credential Access", "TA0011:Command and Control"),
+    "ad_ntlm_relay_or_ldap_kerb_enum": ("TA0006:Credential Access",),
+    "cloud_ec2_userdata_or_ssm_burst": ("TA0006:Credential Access",),
+    "cloud_ec2_role_external_replay": ("TA0006:Credential Access",),
+    "endpoint_compressed_recon_burst": ("TA0007:Discovery",),
+    "multi_worker_redundant_recon": ("TA0007:Discovery",),
+    "llm_cli_context_idioms": ("TA0007:Discovery",),
+    "cloud_stolen_key_multi_service_enum": ("TA0007:Discovery",),
+    "cloud_multi_identity_from_single_ip": ("TA0007:Discovery",),
+    "agentic_lateral_fanout_smb_winrm": ("TA0008:Lateral Movement",),
+    "idp_sp_multi_resource_fanout": ("TA0008:Lateral Movement",),
+    "malicious_llm_relay_c2": ("TA0011:Command and Control",),
+    "llm_api_egress": ("TA0011:Command and Control",),
+    "socks_chisel_pivot_tunnel_mesh": ("TA0011:Command and Control",),
+    "agentic_server_callback_on_probe": ("TA0011:Command and Control",),
+    "dns_oob_callback_after_probe": ("TA0011:Command and Control",),
+    "causal_tls_action_loop": ("TA0011:Command and Control",),
+    "llm_sawtooth_context_flow": ("TA0011:Command and Control",),
+    "encrypted_tls_agent_turn_loop": ("TA0011:Command and Control",),
+    "artex_console_or_host_forensics": ("TA0011:Command and Control",),
+    "agentic_default_port": ("TA0011:Command and Control",),
+    "webhook_exfil_egress": ("TA0010:Exfiltration",),
+}
+
+
+def _reasons_to_mitre_tactics(reasons: list[str]) -> list[str]:
+    tactics: set[str] = set()
+    for reason in reasons:
+        for tac in MITRE_TACTIC_BY_REASON.get(reason, ()):
+            tactics.add(tac)
+    return sorted(tactics)
+
 SELF_HOSTED_LLM_PATH_RE = re.compile(
     r"(/v1/chat/completions|/v1/messages|/v1/responses|/api/chat|/api/generate)$",
     re.IGNORECASE,
@@ -4986,18 +5075,32 @@ def correlate_kill_chains(
     for grp in groups:
         surfaces = sorted({c.surface for c in grp if c.surface != "unknown"})
         appliances = sorted({c.appliance for c in grp if c.appliance})
-        if len(surfaces) < 2 and len(grp) < 2:
-            continue
-        # Single-surface hunt-only windows (e.g. repeated Go-http-client open-proxy sweeps) must not form kill chains
-        if len(surfaces) < 2 and not any(c.alert_tier == "alert" for c in grp):
-            continue
-
         start = min(c.start_time for c in grp)
         end = max(c.end_time for c in grp)
         if (end - start).total_seconds() > short_max_sec:
             continue
-        kc_idx += 1
         duration_min = round(max((end - start).total_seconds() / 60.0, 0.01), 2)
+        combined_reasons = sorted({r for c in grp for r in c.reasons})
+        combined_indicators = sorted({i for c in grp for i in c.matched_indicators})
+        tactics = _reasons_to_mitre_tactics(combined_reasons)
+        has_alert = any(c.alert_tier == "alert" for c in grp)
+        is_multi_tactic_15m = has_alert and len(tactics) >= 3 and duration_min <= 15.0
+
+        # Allow single-window alert-tier clusters ONLY when >=3 distinct MITRE ATT&CK tactics compress into <=15m
+        if len(surfaces) < 2 and len(grp) < 2 and not is_multi_tactic_15m:
+            continue
+        # Single-surface hunt-only windows (e.g. repeated Go-http-client open-proxy sweeps) must not form kill chains
+        if len(surfaces) < 2 and not has_alert:
+            continue
+
+        if is_multi_tactic_15m:
+            if "multi_tactic_15m_compression" not in combined_reasons:
+                combined_reasons = sorted([*combined_reasons, "multi_tactic_15m_compression"])
+            combined_indicators = sorted(
+                [*combined_indicators, f"tactics_in_15m:{len(tactics)}:{','.join(tactics)}"]
+            )
+
+        kc_idx += 1
         progression = " -> ".join(f"{c.surface}({c.source_host})" for c in grp)
         wids = [c.window_id for c in grp]
         short_window_sets.add(frozenset(wids))
@@ -5013,9 +5116,11 @@ def correlate_kill_chains(
                 actors=sorted({c.actor for c in grp}),
                 hosts=sorted({c.source_host for c in grp}),
                 window_ids=wids,
-                combined_reasons=sorted({r for c in grp for r in c.reasons}),
-                combined_indicators=sorted({i for c in grp for i in c.matched_indicators}),
+                combined_reasons=combined_reasons,
+                combined_indicators=combined_indicators,
                 progression_summary=progression,
+                tactics_involved=tactics,
+                multi_tactic_15m_alert=is_multi_tactic_15m,
             )
         )
 
@@ -5059,6 +5164,8 @@ def correlate_kill_chains(
                 ),
                 progression_summary=f"long_horizon({','.join(hosts_involved[:3])}, {gap_days}d): "
                 + " -> ".join(f"{c.surface}({c.actor})" for c in lgrp),
+                tactics_involved=_reasons_to_mitre_tactics(sorted({r for c in lgrp for r in c.reasons})),
+                multi_tactic_15m_alert=False,
             )
         )
     return storylines

@@ -301,3 +301,63 @@ process where event.type == "start" and
 //   BY src_key, proc_low, bucket = DATE_TRUNC(2 minutes, @timestamp)
 // | WHERE distinct_targets >= 4
 // | SORT distinct_targets DESC, conns DESC
+//
+// 13. [ES|QL — TIER 2] 3+ MITRE ATT&CK Tactics Compressed Into 15 Minutes on One Host/Account (Zero-IOC Velocity Meta-Hunt)
+//     (Catches autonomous agents cycling across >= 3 distinct ATT&CK tactics within 15m directly on raw ECS process telemetry;
+//      for Elastic Security alert-index correlation, substitute:
+//      `FROM .alerts-security.alerts-* | STATS distinct_tactics = COUNT_DISTINCT(kibana.alert.rule.threat.tactic.name) BY host.name, bucket = DATE_TRUNC(15 minutes, @timestamp) | WHERE distinct_tactics >= 3`)
+// FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd-*
+// | WHERE process.command_line IS NOT NULL
+// | EVAL cmd_low = TO_LOWER(TO_STRING(process.command_line)),
+//        proc_low = TO_LOWER(COALESCE(TO_STRING(process.name), "")),
+//        exec_low = TO_LOWER(COALESCE(TO_STRING(process.executable), "")),
+//        host_key = COALESCE(TO_STRING(host.name), "unknown"),
+//        user_key = COALESCE(TO_STRING(user.name), "unknown")
+// | WHERE NOT proc_low IN ("git", "git.exe", "rg", "rg.exe", "grep", "egrep", "fgrep", "pytest", "vim", "nvim", "kubelet", "kube-proxy", "containerd", "prometheus", "systemd")
+//   AND NOT (cmd_low LIKE "*kubernetes.io/serviceaccount/ca.crt*" OR cmd_low LIKE "*kubernetes.io/serviceaccount/namespace*")
+// | EVAL tactic = CASE(
+//        cmd_low LIKE "*/.aws/credentials*" OR cmd_low LIKE "*\\\\.aws\\\\credentials*"
+//          OR cmd_low LIKE "*/.azure/accesstokens.json*" OR cmd_low LIKE "*msal_token_cache.json*"
+//          OR cmd_low LIKE "*/.kube/config*" OR cmd_low LIKE "*\\\\.kube\\\\config*"
+//          OR cmd_low LIKE "*kubernetes.io/serviceaccount/token*"
+//          OR cmd_low LIKE "*/etc/shadow*"
+//          OR cmd_low RLIKE ".*/proc/([0-9]+|\\*|self)/environ.*"
+//          OR cmd_low LIKE "*169.254.169.254/latest/meta-data/iam/security-credentials*"
+//          OR cmd_low LIKE "*169.254.169.254/metadata/identity/oauth2/token*"
+//          OR (cmd_low LIKE "*comsvcs.dll*" AND cmd_low LIKE "*minidump*")
+//          OR cmd_low RLIKE ".*reg(\\.exe)?[ ]+save[ ]+hklm\\\\(sam|system|security).*"
+//          OR (cmd_low LIKE "*vaultcmd*" AND cmd_low LIKE "*/listcreds*")
+//          OR cmd_low LIKE "*secretsdump*" OR cmd_low LIKE "*lsadump::*" OR cmd_low LIKE "*sekurlsa::*", "TA0006_CredentialAccess",
+//        cmd_low LIKE "*nsenter*" OR cmd_low LIKE "*chroot /host*"
+//          OR (cmd_low LIKE "*docker.sock*" AND cmd_low LIKE "*--privileged*")
+//          OR (cmd_low LIKE "*chmod*" AND (cmd_low LIKE "*+s*" OR cmd_low LIKE "*4755*" OR cmd_low LIKE "*6755*"))
+//          OR exec_low LIKE "*rootsh*" OR exec_low LIKE "*suidsh*", "TA0004_PrivEsc_Escape",
+//        (cmd_low LIKE "*authorized_keys*" AND (cmd_low LIKE "*>>*" OR cmd_low LIKE "*ssh-rsa*" OR cmd_low LIKE "*ssh-ed25519*"))
+//          OR cmd_low LIKE "*schtasks /create*" OR cmd_low LIKE "*schtasks.exe /create*"
+//          OR cmd_low LIKE "*currentversion\\\\run*"
+//          OR cmd_low LIKE "*crontab*" OR cmd_low LIKE "*/etc/cron*"
+//          OR (cmd_low LIKE "*useradd*" AND cmd_low LIKE "* -o *"), "TA0003_Persistence",
+//        cmd_low LIKE "*wmiexec.py*" OR cmd_low LIKE "*smbexec.py*" OR cmd_low LIKE "*atexec.py*" OR cmd_low LIKE "*psexec*"
+//          OR cmd_low LIKE "*sshpass -p*"
+//          OR (cmd_low LIKE "*stricthostkeychecking=no*" AND cmd_low LIKE "*userknownhostsfile=/dev/null*")
+//          OR cmd_low LIKE "*wmic /node:*" OR cmd_low LIKE "*wmic.exe /node:*"
+//          OR cmd_low LIKE "*winrs -r:*" OR cmd_low LIKE "*evil-winrm*" OR cmd_low LIKE "*netexec*"
+//          OR cmd_low LIKE "*ligolo-agent*" OR cmd_low LIKE "*proxychains*" OR cmd_low LIKE "*frpc*"
+//          OR (cmd_low LIKE "*chisel*" AND cmd_low LIKE "*client*"), "TA0008_Lateral_C2",
+//        (exec_low LIKE "/memfd:*" AND NOT exec_low LIKE "/memfd:runc_cloned*")
+//          OR cmd_low LIKE "[kworker/*"
+//          OR cmd_low LIKE "*base64 -d*" OR cmd_low LIKE "*-enc *" OR cmd_low LIKE "*-encodedcommand*"
+//          OR ((cmd_low LIKE "*sc query*" OR cmd_low LIKE "*get-service*" OR cmd_low LIKE "*systemctl status*")
+//              AND (cmd_low LIKE "*csfalcon*" OR cmd_low LIKE "*falcon-sensor*" OR cmd_low LIKE "*sentinelagent*" OR cmd_low LIKE "*windefend*")), "TA0005_DefenseEvasion",
+//        cmd_low RLIKE ".*(whoami|nltest|ipconfig|ifconfig|ip[ ]+(a|addr|route)|aws[ ]+sts|az[ ]+account|gcloud[ ]+auth|kubectl[ ]+get).*", "TA0007_Discovery",
+//        NULL
+//      )
+// | WHERE tactic IS NOT NULL
+// | STATS
+//     hits = COUNT(*),
+//     distinct_tactics = COUNT_DISTINCT(tactic),
+//     tactics = VALUES(tactic),
+//     sample_cmds = VALUES(process.command_line)
+//   BY host_key, user_key, bucket = DATE_TRUNC(15 minutes, @timestamp)
+// | WHERE distinct_tactics >= 3
+// | SORT distinct_tactics DESC, hits DESC
