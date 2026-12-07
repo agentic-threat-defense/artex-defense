@@ -229,6 +229,19 @@ For Elastic Stack (`8.x` / `9.x`) deployments using generic ECS fields (`tls.ja4
 - **Q3 (`ja4_proxy_collapse_multi_ua` & `ja4_client_stack_whiplash`):** Normalized `(JA4_b, JA4_c)` proxy-ON collapse and proxy-OFF multi-stack whiplash with `4xx` corroboration.
 - **Q4 (`tls_only_ja4_stack_whiplash` & `tls_only_raw_ip_no_sni`):** Passive encrypted-only `JA4` hunting for NetFlow/Zeek/Suricata taps without SSL decryption.
 
+### 4.7 Building Your Own Local Offline `JA4` / `JA4H` Fingerprint Catalog
+
+To separate noisy internet TLS cipher/version sweepers (`zgrab`, `Censys`, `Shodan`, SSLv3/TLS 1.0 probes) from real client runtimes and auto-label captures from a passive sensor or local PCAP ring, run [`scripts/build_ja4_catalog.py`](../scripts/build_ja4_catalog.py) strictly offline:
+
+```bash
+python3 scripts/build_ja4_catalog.py quarantine/do_sensor/<pull_timestamp>
+# Or against any standalone PCAP directory + optional Nginx/Apache access log:
+python3 scripts/build_ja4_catalog.py --pcap-dir ./pcaps --access-log ./access.log \
+  --out-json ./local_ja4_db.json --out-md ./local_ja4_catalog.md
+```
+
+It extracts spec-compliant FoxIO `JA4` and `JA4H` fingerprints offline, cross-references `JA4`/`JA4_b`/`JA4_c`/`JA4H` against [`rules/intel_hunting/ja4_agentic_patterns.json`](../rules/intel_hunting/ja4_agentic_patterns.json), flags TLS cipher/version sweeper IPs, correlates per-IP HTTP `User-Agent`s to surface Browser-UA stack impersonators, and anonymizes all source IPs (`SRC_<sha256[:10]>`) + defangs URL schemes before writing JSON/Markdown outputs.
+
 ---
 
 ## 5. Summary: What JA4+ Can and Cannot Do

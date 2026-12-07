@@ -63,7 +63,14 @@ From your Linux analysis workstation (inside your cloned `artex-defense` directo
 ```bash
 ./lab/do-passive-sensor/pull-sensor-logs.sh sensorpull@<DROPLET_IP> ~/.ssh/do_passive_sensor_ed25519
 ```
-This pulls logs & PCAPs into gitignored `quarantine/do_sensor/<UTC>/`, extracts wire JA4 fingerprints offline (`ja4_summary.json`), and runs sanitized Stage-1 `artex-hunt scan` with all 4 passive honey-route canaries enabled. For Stage-2 GPU triage over your SSH-tunneled RTX 5090 (`gemma4:31b`):
+This pulls logs & PCAPs into gitignored `quarantine/do_sensor/<UTC>/`, extracts wire JA4 fingerprints offline (`ja4_summary.json`), and runs sanitized Stage-1 `artex-hunt scan` with all 4 passive honey-route canaries enabled.
+
+To build an anonymized, FoxIO-style local `JA4` + `JA4H` fingerprint database (auto-separating TLS cipher/version sweepers from Go/Python/`curl`/browser stacks and flagging wild Browser-UA stack impersonators):
+```bash
+python3 scripts/build_ja4_catalog.py quarantine/do_sensor/<UTC>
+```
+
+For Stage-2 GPU triage over your SSH-tunneled RTX 5090 (`gemma4:31b`):
 ```bash
 ARTEX_OLLAMA_URL=http://127.0.0.1:11435 .venv/bin/artex-hunt triage \
   quarantine/do_sensor/<UTC>/nginx/access.log \
