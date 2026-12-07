@@ -256,6 +256,16 @@ index=waf OR index=proxy OR index=idp
 find /tmp /var/tmp /dev/shm -xdev -maxdepth 4 -type f -perm -4000 2>/dev/null
 ```
 
+### 5.8 AWS CloudTrail — Hand-Rolled SigV4 (`Python-urllib`), EC2 Role `AssumeRole` Chaining & Self-Named Offensive Sessions
+
+Real instrumented ARTEX runs (`RELEASE 2026-12-07-v1`, Dec 2026) demonstrated three durable CloudTrail indicators that fire **even when an autonomous agent completes a full AWS compromise in <30 seconds with minimal `AccessDenied` noise**:
+
+1. **Hand-Rolled Raw SigV4 User-Agents:** When `awscli` or `boto3` is absent, frontier LLMs synthesize raw AWS SigV4 signing scripts using `Python-urllib/*`, `python-requests/*`, or `curl/*` (excluding `libcurl/`/`pycurl/`). Legitimate enterprise AWS automation almost exclusively uses official SDKs/CLIs or AWS Console sessions.
+2. **External EC2 Instance-Role `AssumeRole` Chaining:** Stolen IMDS credentials (`assumed-role/<role>/i-<hex>`) replayed from an external IP calling `sts:AssumeRole` combined with `>= 1` `AccessDenied` or `>= 3` AWS services within 15 minutes (or spawning multiple parallel worker sessions for the same target role from one IP).
+3. **Self-Proclaimed Offensive `AssumeRole` Session Names:** Autonomous agents frequently self-name STS sessions `/exploit`, `/pentest*`, `/pen-test*`, `/redteam*`, `/artex*`, or `/pwn*`.
+
+All three checks are embedded natively in `detectors.py`, `rules/queries/elastic_durable_aof_esql.esql` (Q5), `rules/queries/splunk_durable_aof_detections.spl` (Q3), `rules/queries/databricks_durable_aof_detections.sql` (Q2), and `rules/sigma/artex_aws_cyberstrikeai_userdata_ssm_and_ec2_role.yml`.
+
 ---
 
 ## 6. Primary-Source References (`TLP:CLEAR`)
@@ -267,4 +277,5 @@ See [REFERENCES_AND_ACKNOWLEDGMENTS.md](REFERENCES_AND_ACKNOWLEDGMENTS.md) for t
 * **Merlon B.V., DIVD & NVISO (`DIVD-2026-00014`, `2026-11-24`, [EUPL-1.2](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12)):** *Project Fazant Forensics Report v1.5* (`https://csirt.divd.nl/downloads/DIVD-2026-00014/DIVD-2026-00014-forensics-report.pdf`)
 * **Wiz Research (`2026-11-25`):** *Inside Agentic Offensive Frameworks: Intent IDs* (`https://www.wiz.io/blog/agentic-offensive-frameworks-intent-ids-artex-cairn`)
 * **Italy ACN / CSIRT Italia (`2026-11-23`):** Bulletin `BL01/261123/CSIRT-ITA` (*Impiego di agenti di IA in campagne di compromissione automatizzate*) & **Swiss NCSC / BACS (`2026-11`)** Critical-Infrastructure AI-Agent Advisories
+* **Public Empirical Validation Corpora (`2026-12`):** *ARTEX Behavioral Research Datasets (`RELEASE 2026-12-07-v1`)*, `ThreatDefence/agentic-attack-detections` PCAP suite, and `antieval/cybench-trajectories` (6 frontier models)
 * **Elastic Security Labs, Unit 42, Okta Threat Intelligence, SOCRadar (`2026-11-30`), Baldur Security (`2026-11-28`), Athar (`Athar-HQ/Athar`, DRL 1.1)**

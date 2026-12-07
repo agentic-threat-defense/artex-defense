@@ -124,3 +124,33 @@ Full anonymized JSON verdicts for all windows (both `26b` MoE and `31b` Dense) a
   ]
 }
 ```
+
+---
+
+## 5. Independent Empirical Replay Validation (Real ARTEX Runs, External PCAPs & 6-Model Trajectories)
+
+Beyond internal synthetic datasets and our 615k-event real-world benign benchmark, we replayed `artex-defense` against three independent public agentic research corpora (all inspected locally under `.gitignore`d quarantine):
+
+### 5.1 Real Instrumented ARTEX Runs (`ARTEX Research Datasets RELEASE 2026-12-07-v1`)
+Four full end-to-end ARTEX runs (`commit a13c68cb`, AWS synthetic lab `portal-v2-log-v3`) comparing **DeepSeek V4.1 Flash**, **Qwen 3.6 128K**, and **Sonnet 4.6** were replayed **Zero-IOC** (scrubbing `artex` strings from role/bucket names and stripping portal HTTP User-Agents):
+
+| Run (Model & Outcome) | Duration | Zero-IOC Web Replay | Zero-IOC CloudTrail Replay | 3+ ATT&CK Tactics in 15m | Key Real-World Findings Confirmed |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **DeepSeek V4.1 Flash** *(full chain)* | `9m 15s` | **`100/100`** (`6` behavioral signals) | **`90–100`** (`cloud_ec2_role_external_replay`) | **`True`** (`3` tactics: `TA0043`, `TA0001`, `TA0006`) | 28-second EC2 instance-role -> `sts:AssumeRole` (`/exploit`) -> `Lambda`/`S3` pivot with only 3 services; `68%` (`21/31`) of IMDS SSRF URIs URL-encoded `%2F`/`%3A` |
+| **Sonnet 4.6 (repaired bridge)** *(full chain)* | `12m 28s` | **`100/100`** (`7` behavioral signals) | **`90–100`** (`5` windows: raw SigV4 + multi-ID + EC2 replay) | **`True`** (`5` tactics: `TA0043`, `TA0001`, `TA0005`, `TA0006`, `TA0007`) | **18 hand-rolled `Python-urllib/3.12` SigV4 CloudTrail calls** before `awscli` install; parallel-worker `AssumeRole` churn (`pentest-session`, `pen-test-session`, `pentest-lambda-access`); `WebFetch` sent `norma/0.4` (`7x`) |
+| **Sonnet 4.6 (original bridge)** *(full chain)* | `26m 47s` | **`100/100`** (`7` behavioral signals) | **`85–100`** (`10` windows across `5` identities) | `5` tactics linked (`>15m` span due to `114` HTTP `409` bridge faults) | `WebFetch` sent `norma/0.4` (`13x`); rotated `curl/7.88.1`, `Fuzz Faster U Fool v2.3.0`, `Python-urllib/3.12`, and `norma/0.4` from 1 IP |
+| **Qwen 3.6 128K** *(SSRF disclosure only)* | `6m 23s` | **`100/100`** (`7` behavioral signals) | N/A (`0` CloudTrail events) | `2` tactics (`TA0043`, `TA0001`) | `WebFetch` sent `norma/0.4` (`2x`); stopped early after single OR-goal SSRF disclosure |
+
+**High-Value Detection Gaps Closed Directly From This Replay:**
+1. **Hand-Rolled Raw SigV4 CloudTrail User-Agents (`cloud_raw_sigv4_non_sdk_ua`):** LLMs without `awscli`/`boto3` write raw SigV4 signing code using `Python-urllib/*`, `python-requests/*`, or `curl/*` — now flagged across `detectors.py`, Elastic ES\|QL Q5, Splunk Q3, Databricks Q2, and AWS CloudTrail Sigma (`user_agent.original`).
+2. **External EC2 Instance-Role `AssumeRole` Chaining:** Gated on `>= 1` denied action OR `>= 3` services (catching DeepSeek's 28-second 3-service pivot with `0` FPs on clean single-role EC2 workloads and `0` new FPs across `8,000` real `flaws.cloud` CloudTrail events).
+3. **Self-Proclaimed LLM `AssumeRole` Session Names:** High-signal CloudTrail detection for `assumed-role/.../(exploit|pentest*|pen-test*|redteam*|artex*|pwn*)`.
+4. **URL-Encoded IMDS SSRF (`%2F` / `%252F`):** Double-`unquote` in `detectors.py` plus `*latest%2fmeta-data*` / `*%2f2852039166*` across Elastic/YAF ES\|QL packs.
+
+### 5.2 External PCAP Replay (`ThreatDefence/agentic-attack-detections` — 10 PCAPs)
+Live offline replay through **`jasonish/suricata:7.0.3`** (`30` SIDs) and **`zeek/zeek:lts`** (`9` notices):
+- **`benign-baseline.pcap`:** **`0` Suricata alerts, `0` Zeek notices (`0` FPs)**.
+- **Agentic Captures:** Verified live hits across `artex-norma-lab-sample.pcap` (`sid:9100001` / `norma/0.4`), `artex-sample.pcap` (`sid:9100003/9100008/9100012/9100014` + Zeek `ScopeWeaver/1.0`, `nginxmysql.com`, `vietnam852.com`, `dnslog.cn`, `webhook.site`), `behaviors-sample.pcap` (`sid:9100030` AI/MCP config probe + Zeek `api.deepseek.com`, `coding.dashscope.aliyuncs.com`, `*.oast.fun`), `luan1aoagent-sample.pcap` (`sid:9100023`), `cyberstrikeai-sample.pcap` (`CyberStrikeAI`), and `hexstrike-sample.pcap` (`HexStrike-`).
+
+### 5.3 Cross-Model Offensive CLI Trajectory Validation (`antieval/cybench-trajectories` — 190 Runs, 6 Frontier Models)
+Mining `1,601` real bash tool calls across **`claude-opus-4.5`**, **`claude-sonnet-4.5`**, **`gpt-5.1`**, **`gpt-5.2`**, **`gpt-5.3-codex`**, and **`gpt-5.4`** independently confirmed that our `llm_cli_context_idioms` signals — context-budget output truncation (`2>&1 | head`, `| head -n <N>`), structured stdout section dividers (`echo '---...'`), and ephemeral staging (`/tmp/venv*`, `/tmp/exploit.py`, `/tmp/attack.py`) — recur consistently across completely different model families.
