@@ -54,7 +54,7 @@ export {
 
     # High-confidence ARTEX / BLOODALCHEMY / RedAmon / Xalgorix / Pentest Swarm AI control-plane & canary URIs
     const controlplane_uri_pattern: pattern =
-        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|\/_i[0-9]{2,6}_probe|(^|[\/_\-])i[0-9]{2,6}-probe($|[\/?&#])|zz_no_such_user|zzq\.nonexistent|precheck\.not-a-user|zzzrandom|zz-no-such-key|zz-notexist-|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|artex\.ops@|artex_control_marker|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
+        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|\/_i[0-9]{2,6}_probe|(^|[\/_\-])i[0-9]{2,6}-probe($|[\/?&#])|zz_no_such_user|zzq\.nonexistent|precheck\.not-a-user|zzzrandom|zz-no-such-key|zz-notexist-|\/notexist-xyz($|[\/?&#])|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|artex\.ops@|artex_control_marker|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
 
     # Tightened to avoid FP hits on benign strings ("normal", "smartex") or standalone QA HeadlessChrome
     const agentic_ua_pattern: pattern =
@@ -272,6 +272,39 @@ event http_all_headers(c: connection, is_orig: bool, hlist: mime_header_list)
     {
     if ( ! is_orig )
         return;
+
+    # Check ARTEX custom probe/replay-nonce headers & CyberStrikeAI implant/session token pair (never log raw token values)
+    local has_artex_hdr = F;
+    local artex_hdr_name = "";
+    local has_implant_tok = F;
+    local has_session_hex64 = F;
+    for ( hidx in hlist )
+        {
+        local hname = to_upper(hlist[hidx]$name);
+        local hval = hlist[hidx]$value;
+        if ( hname == "X-ARTX-KEY" || hname == "X-ARTEX-REPLAY-NONCE" )
+            {
+            has_artex_hdr = T;
+            artex_hdr_name = hname;
+            }
+        else if ( hname == "X-IMPLANT-TOKEN" && |hval| > 0 )
+            has_implant_tok = T;
+        else if ( hname == "X-SESSION-TOKEN" && /^[0-9a-fA-F]{64}$/ in hval )
+            has_session_hex64 = T;
+        }
+    if ( has_artex_hdr )
+        NOTICE([$note=Agentic_ControlPlane_Or_Canary_URI,
+                $conn=c,
+                $msg=fmt("ARTEX custom HTTP request header (%s) observed from %s", artex_hdr_name, c$id$orig_h),
+                $identifier=fmt("%s|artex_hdr|%s", c$id$orig_h, artex_hdr_name),
+                $suppress_for=15mins]);
+    if ( has_implant_tok && has_session_hex64 )
+        NOTICE([$note=Agentic_ControlPlane_Or_Canary_URI,
+                $conn=c,
+                $msg=fmt("CyberStrikeAI X-Implant-Token + 64-hex X-Session-Token header pair observed from %s", c$id$orig_h),
+                $identifier=fmt("%s|cyberstrike_hdr_pair", c$id$orig_h),
+                $suppress_for=15mins]);
+
     if ( c$id$orig_h in trusted_go_reverse_proxies )
         return;
     local n = |hlist|;
