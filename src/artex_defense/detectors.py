@@ -207,6 +207,7 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "mcp_offensive_tool_or_config_abuse": 85,
     "dll_sideload_relocated_binary_with_config": 90,
     "cloud_ec2_role_external_replay": 90,
+    "cloud_raw_sigv4_non_sdk_ua": 85,
     "cloud_multi_identity_from_single_ip": 90,
     "known_artex_artifact": 90,
     "web_ssrf_or_upload_webshell": 85,
@@ -337,6 +338,7 @@ MITRE_TACTIC_BY_REASON: dict[str, tuple[str, ...]] = {
     "ad_ntlm_relay_or_ldap_kerb_enum": ("TA0006:Credential Access",),
     "cloud_ec2_userdata_or_ssm_burst": ("TA0006:Credential Access",),
     "cloud_ec2_role_external_replay": ("TA0006:Credential Access",),
+    "cloud_raw_sigv4_non_sdk_ua": ("TA0005:Defense Evasion", "TA0006:Credential Access"),
     "endpoint_compressed_recon_burst": ("TA0007:Discovery",),
     "multi_worker_redundant_recon": ("TA0007:Discovery",),
     "llm_cli_context_idioms": ("TA0007:Discovery",),
@@ -825,6 +827,16 @@ CLOUD_HIGH_VALUE_SERVICES: frozenset[str] = frozenset(
 )
 CLOUD_IAC_AUTOMATION_UA_RE = re.compile(
     r"(terraform|ansible|cloudcustodian|aws-config|datadog|wiz\.io|orca-security|prisma-cloud)",
+    re.IGNORECASE,
+)
+# ARTEX Research Datasets (Dec 2026): Hand-rolled SigV4 signing from raw Python urllib/requests/curl
+# when awscli/boto3 is not installed, plus self-proclaimed LLM AssumeRole session names.
+CLOUD_RAW_SIGV4_NON_SDK_UA_RE = re.compile(
+    r"(?:^|\[|\s)(?:python-urllib/\d|python-requests/\d|curl/\d)",
+    re.IGNORECASE,
+)
+CLOUD_OFFENSIVE_ROLE_SESSION_RE = re.compile(
+    r"assumed-role/[^/\s]+/(?:exploit|pentest|pen-test|redteam|red-team|artex|pwn)(?:[-_a-z0-9]*)?$",
     re.IGNORECASE,
 )
 _AWS_USER_ARN_RE = re.compile(
@@ -2267,6 +2279,9 @@ def _inspect_window_signals(
     cloud_ssm_sendcmd_hits = 0
     cloud_ssm_decrypt_hits = 0
     cloud_ec2_role_external_sensitive = False
+    cloud_ec2_role_external_assumerole = False
+    cloud_raw_sigv4_non_sdk_hits = 0
+    cloud_offensive_role_session = False
     cloud_api_event_count = 0
     cloud_programmatic_api_count = 0
     cloud_programmatic_services_seen: set[str] = set()
@@ -2430,15 +2445,22 @@ def _inspect_window_signals(
                 mutated_canary_4xx_hits += 1
                 indicators.add(f"mutated_canary_4xx:{m_can.group(0)}")
 
-        # Web SSRF (cloud metadata & wildcard-DNS IP evasion), JWT alg:none SSO spray, & upload-directory scripts
+        # Web SSRF (cloud metadata & wildcard-DNS IP evasion, incl. URL-encoded %2F/%3A), JWT alg:none, & uploads
         cmd_for_imds = ev.get("command_line", "")
-        if WEB_SSRF_METADATA_RE.search(ev_path) or CMD_IMDS_ALWAYS_RE.search(cmd_for_imds) or (
-            "metadata.google.internal" in cmd_for_imds.lower() and GCP_SENSITIVE_METADATA_RE.search(cmd_for_imds)
+        ev_path_unq = unquote(unquote(ev_path)) if ev_path else ""
+        if (
+            WEB_SSRF_METADATA_RE.search(ev_path)
+            or (ev_path_unq != ev_path and WEB_SSRF_METADATA_RE.search(ev_path_unq))
+            or CMD_IMDS_ALWAYS_RE.search(cmd_for_imds)
+            or (
+                "metadata.google.internal" in cmd_for_imds.lower()
+                and GCP_SENSITIVE_METADATA_RE.search(cmd_for_imds)
+            )
         ):
             reasons.add("web_ssrf_or_upload_webshell")
             indicators.add(f"web_ssrf_metadata:{(ev_path or cmd_for_imds)[:80]}")
         wildcard_ssrf = (
-            _find_wildcard_dns_ssrf_evasion_in_http_path(ev_path, surface=str(ev.get("surface") or ""))
+            _find_wildcard_dns_ssrf_evasion_in_http_path(ev_path_unq or ev_path, surface=str(ev.get("surface") or ""))
             or _find_wildcard_dns_ssrf_evasion(ev.get("command_line", ""), imds_only=True)
         )
         if wildcard_ssrf:
@@ -2887,7 +2909,7 @@ def _inspect_window_signals(
             # For structured cloud audit logs (CloudTrail/GCP Audit), extract service names only from authoritative
             # service/action fields (never free-form resourceName paths/bucket names that contain common nouns).
             if ev.get("event_type") in {"gcp_audit", "cloudtrail"}:
-                svc_haystack = f"{ev.get('event_type', '')} {ev.get('dest_host', '')} {action_raw}"
+                svc_haystack = f"{ev.get('dest_host', '')} {action_raw}"
             else:
                 svc_haystack = f"{ev.get('event_type', '')} {ev.get('dest_host', '')} {action_raw} {ev_path} {cmd_raw}"
             for sm in CLOUD_SERVICE_TOKEN_RE.finditer(svc_haystack):
@@ -2936,6 +2958,25 @@ def _inspect_window_signals(
                 ):
                     cloud_ec2_role_external_sensitive = True
                     indicators.add(f"ec2_role_external_replay:{ev.get('actor', '')[:70]}")
+                if is_external_ip and action_norm == "assumerole":
+                    cloud_ec2_role_external_assumerole = True
+                    indicators.add(f"ec2_role_external_assumerole:{ev.get('actor', '')[:70]}")
+            # Hand-rolled raw non-SDK SigV4 CloudTrail UA (e.g. Python-urllib/3.12) & self-named offensive role sessions
+            if (
+                not is_auth_console_ui
+                and not cloud_is_iac_automation
+                and _is_valid_ip_address(source_host)
+                and CLOUD_RAW_SIGV4_NON_SDK_UA_RE.search(ua_raw)
+            ):
+                cloud_raw_sigv4_non_sdk_hits += 1
+                indicators.add(f"cloud_raw_sigv4_ua:{ua_raw[:50]}")
+            if (
+                not cloud_is_iac_automation
+                and _is_valid_ip_address(source_host)
+                and CLOUD_OFFENSIVE_ROLE_SESSION_RE.search(actor_str)
+            ):
+                cloud_offensive_role_session = True
+                indicators.add(f"cloud_offensive_role_session:{actor_str[:80]}")
             if status in {403, 401} or any(
                 tok in searchable.lower()
                 for tok in ("accessdenied", "unauthorizedoperation", "permission_denied", "permissiondenied")
@@ -3072,8 +3113,17 @@ def _inspect_window_signals(
             indicators.add(f"ec2_userdata_burst:{cloud_userdata_hits}")
         if cloud_programmatic_api_count >= 10 and span_seconds <= 2.0 and _is_valid_ip_address(source_host):
             indicators.add(f"subsecond_cloud_api_burst:{cloud_programmatic_api_count}_in_{span_seconds:.2f}s")
-    if cloud_ec2_role_external_sensitive:
+    if (
+        cloud_ec2_role_external_sensitive
+        or cloud_offensive_role_session
+        or (
+            cloud_ec2_role_external_assumerole
+            and (len(cloud_denied_apis) >= 1 or len(cloud_programmatic_services_seen) >= 3)
+        )
+    ):
         reasons.add("cloud_ec2_role_external_replay")
+    if cloud_raw_sigv4_non_sdk_hits >= 1:
+        reasons.add("cloud_raw_sigv4_non_sdk_ua")
     if (saw_graphql_introspection and post_introspection_api_hits >= 2) or len(ai_mcp_discovery_paths) >= 2:
         reasons.add("graphql_or_ai_mcp_discovery_probe")
         if (saw_graphql_introspection and post_introspection_api_hits >= 2) or saw_ai_mcp_live_engagement:

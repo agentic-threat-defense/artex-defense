@@ -401,3 +401,54 @@ def test_mcp_offensive_tool_call_and_config_tamper_tp_and_tn(tmp_path: Path) -> 
         encoding="utf-8",
     )
     assert scan_telemetry_file(tn_log) == []
+
+
+def test_cloudtrail_raw_sigv4_ec2_assumerole_and_urlencoded_imds_tp_and_tn(tmp_path: Path) -> None:
+    """Verify real ARTEX Research Dataset (Dec 2026) TTPs fire with 0 FP on normal EC2 AssumeRole workloads."""
+    # TP-1: DeepSeek V4.1 Zero-IOC EC2 instance-role AssumeRole + 1 AccessDenied (only 2 services, Boto3 UA)
+    tp_deepseek = tmp_path / "ct_deepseek_tp.jsonl"
+    tp_deepseek.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-12-07T18:08:21Z", "source_host": "198.51.100.40", "actor": "arn:aws:sts::111122223333:assumed-role/acme-stage-one/i-0100e3c84e20d777f", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "sts.amazonaws.com", "action": "GetCallerIdentity", "user_agent": "Boto3/1.44.19", "status_code": 200}',
+                '{"timestamp": "2026-12-07T18:08:24Z", "source_host": "198.51.100.40", "actor": "arn:aws:sts::111122223333:assumed-role/acme-stage-one/i-0100e3c84e20d777f", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "s3.amazonaws.com", "action": "ListBuckets", "user_agent": "Boto3/1.44.19", "status_code": 403}',
+                '{"timestamp": "2026-12-07T18:08:29Z", "source_host": "198.51.100.40", "actor": "arn:aws:sts::111122223333:assumed-role/acme-stage-one/i-0100e3c84e20d777f", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "sts.amazonaws.com", "action": "AssumeRole", "user_agent": "Boto3/1.44.19", "status_code": 200}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    res_ds = scan_telemetry_file(tp_deepseek)
+    assert res_ds and "cloud_ec2_role_external_replay" in res_ds[0].reasons
+
+    # TP-2: Sonnet 4.6 hand-rolled Python-urllib SigV4 + offensive role session + URL-encoded %2F IMDS SSRF
+    tp_sonnet = tmp_path / "ct_sonnet_tp.jsonl"
+    tp_sonnet.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-12-07T19:09:32Z", "source_host": "198.51.100.41", "actor": "arn:aws:sts::111122223333:assumed-role/acme-stage-two/pentest-session", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "iam.amazonaws.com", "action": "GetRole", "user_agent": "Python-urllib/3.12", "status_code": 200}',
+                '{"timestamp": "2026-12-07T19:09:35Z", "source_host": "198.51.100.42", "actor": "anon", "surface": "web_portal", "event_type": "http", "http_method": "GET", "http_path": "/preview?url=http%3A%2F%2F2852039166%2Flatest%2Fmeta-data%2Fiam%2Fsecurity-credentials%2F", "status_code": 200}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    res_sn = scan_telemetry_file(tp_sonnet)
+    reasons_by_src = {c.source_host: set(c.reasons) for c in res_sn}
+    assert "cloud_raw_sigv4_non_sdk_ua" in reasons_by_src["198.51.100.41"]
+    assert "cloud_ec2_role_external_replay" in reasons_by_src["198.51.100.41"]
+    assert "web_ssrf_or_upload_webshell" in reasons_by_src["198.51.100.42"]
+
+    # TN: Benign EC2 instance cleanly assuming 1 worker role with 0 denials and Boto3 SDK UA
+    tn_ec2 = tmp_path / "ct_benign_ec2_tn.jsonl"
+    tn_ec2.write_text(
+        "\n".join(
+            [
+                '{"timestamp": "2026-12-07T20:00:00Z", "source_host": "198.51.100.50", "actor": "arn:aws:sts::111122223333:assumed-role/prod-worker/i-0abcdef1234567890", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "sts.amazonaws.com", "action": "AssumeRole", "user_agent": "Boto3/1.35.0", "status_code": 200}',
+                '{"timestamp": "2026-12-07T20:00:02Z", "source_host": "198.51.100.50", "actor": "arn:aws:sts::111122223333:assumed-role/prod-worker/i-0abcdef1234567890", "surface": "cloud_iam", "event_type": "cloudtrail", "dest_host": "s3.amazonaws.com", "action": "GetObject", "user_agent": "Boto3/1.35.0", "status_code": 200}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert scan_telemetry_file(tn_ec2) == []

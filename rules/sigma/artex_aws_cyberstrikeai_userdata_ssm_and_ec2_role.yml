@@ -45,7 +45,29 @@ detection:
       - 'GetSecretValue'
       - 'GetParametersByPath'
       - 'SendCommand'
-  condition: selection_ec2_userdata or selection_ssm_decrypt or selection_ssm_exec or selection_ec2_role_sensitive
+  selection_raw_sigv4_ua:
+    # Hand-rolled AWS SigV4 signing via raw Python urllib/requests/curl when awscli/boto3 is absent (ARTEX Research Datasets Dec 2026)
+    userAgent|contains:
+      - 'Python-urllib/'
+      - 'python-requests/'
+      - 'curl/'
+  filter_libcurl_ua:
+    userAgent|contains:
+      - 'libcurl/'
+      - 'pycurl/'
+  selection_offensive_role_prefix:
+    # Self-proclaimed LLM/pentest AssumeRole session names (e.g. assumed-role/.../exploit, .../pentest-session, .../pentest-01)
+    userIdentity.arn|contains: 'assumed-role/'
+  selection_offensive_role_suffix:
+    userIdentity.arn|contains:
+      - '/exploit'
+      - '/pentest'
+      - '/pen-test'
+      - '/redteam'
+      - '/red-team'
+      - '/artex'
+      - '/pwn'
+  condition: selection_ec2_userdata or selection_ssm_decrypt or selection_ssm_exec or selection_ec2_role_sensitive or (selection_raw_sigv4_ua and not filter_libcurl_ua) or (selection_offensive_role_prefix and selection_offensive_role_suffix)
 falsepositives:
   - Approved cloud-inventory or configuration-management automation (allowlist by IaC/automation IP or role ARN).
 level: high

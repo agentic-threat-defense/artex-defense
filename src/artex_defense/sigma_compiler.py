@@ -348,6 +348,7 @@ def _build_ecs_real_wire_pipeline() -> ProcessingPipeline:
                     {
                         "eventName": "event.action",
                         "errorCode": "error.code",
+                        "userAgent": "user_agent.original",
                         "userIdentity.arn": "aws.cloudtrail.user_identity.arn",
                         "requestParameters.filterPattern": "aws.cloudtrail.request_parameters.filterPattern",
                         "requestParameters.attribute": "aws.cloudtrail.request_parameters.attribute",

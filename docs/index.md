@@ -15,7 +15,7 @@ Offline detection engineering, log triage, and behavioral hunting rules for **AR
 | **Detection Engineers** | [SOC SIEM Validation Playbook](soc_siem_validation_playbook.md) & [Production Adaptation Pack](production_adaptation_pack.md) — schema validation, 7-day shadow-mode baselines, NAT/proxy tuning, and deception canaries. |
 | **Threat Hunters & Network Analysts** | [JA4+ Agentic Hunting Guide](ja4_agentic_hunting_guide.md) & [Advanced Hunting Hypotheses](advanced_hunting_hypotheses.md) — wire-verified Go/Python/`curl` JA4/JA4H nuance, recording-proxy collapse, and TLS 1.3 causal loop hunting. |
 | **Blue Team & Architecture** | [Edge-to-Endpoint Hardening](edge_to_endpoint_hardening.md) & [ARTEX Threat Model](artex_threat_model.md) — perimeter, identity, cloud control-plane, and operator-host controls. |
-| **Purple Teams & Lab Evaluators** | [Live-Lab & Purple-Team Evaluation Guide](LAB_EVALUATION_GUIDE.md) — 2-minute offline CLI run, isolated Docker & KVM validation ranges, and 42 synthetic evaluation datasets. |
+| **Purple Teams & Lab Evaluators** | [Live-Lab & Purple-Team Evaluation Guide](LAB_EVALUATION_GUIDE.md) — 2-minute offline CLI run, isolated Docker & KVM validation ranges, and 48 synthetic evaluation datasets. |
 | **Incident Responders** | [Quarantine & Evidence SOP](quarantine_sop.md) — zero bare-metal exposure handling, `--network=none` Docker log/transcript sanitizers, and strictly read-only `artex-hunt host-triage`. |
 
 ---

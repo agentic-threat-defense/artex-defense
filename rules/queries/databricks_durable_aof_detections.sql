@@ -64,7 +64,23 @@ WITH ct_norm AS (
         'putrolepolicy', 'updateassumerolepolicy', 'createkeypair', 'runinstances'
       ) THEN 1
       ELSE 0
-    END AS is_sensitive_api
+    END AS is_sensitive_api,
+    CASE
+      WHEN LOWER(event_name) = 'assumerole' THEN 1
+      ELSE 0
+    END AS is_ec2_assumerole,
+    CASE
+      WHEN LOWER(COALESCE(error_code, '')) RLIKE '(client\\.dryrunoperation|accessdenied|unauthorizedoperation|forbidden|permissiondenied|notauthorized)' THEN 1
+      ELSE 0
+    END AS is_authz_denied,
+    CASE
+      WHEN COALESCE(user_agent, '') RLIKE '(?i)(^|\\[|\\s)(Python-urllib/|python-requests/|curl/)\\d' THEN 1
+      ELSE 0
+    END AS is_raw_sigv4_ua,
+    CASE
+      WHEN COALESCE(user_identity_arn, '') RLIKE '(?i)assumed-role/[^/]+/(exploit|pentest|pen-test|redteam|red-team|artex|pwn)([-_a-z0-9]*)$' THEN 1
+      ELSE 0
+    END AS is_offensive_sess
   FROM security.aws_cloudtrail
   WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
     AND source_ip_address IS NOT NULL
@@ -76,11 +92,17 @@ SELECT
   COUNT(DISTINCT principal_arn) AS distinct_identities,
   SLICE(COLLECT_SET(principal_arn), 1, 10) AS sample_identities,
   SUM(is_ec2_role * is_sensitive_api) AS ec2_role_sensitive_calls,
+  SUM(is_ec2_role * is_ec2_assumerole) AS ec2_role_assumerole_calls,
+  SUM(is_authz_denied) AS authz_denials,
+  SUM(is_raw_sigv4_ua) AS raw_sigv4_calls,
+  SUM(is_offensive_sess) AS offensive_sess_calls,
   COUNT(DISTINCT event_source) AS distinct_services,
   COUNT(*) AS total_calls,
   CASE
     WHEN COUNT(DISTINCT principal_arn) >= 3 AND SUM(is_ec2_role * is_sensitive_api) >= 1
       THEN 'cloud_multi_identity_and_ec2_role_replay'
+    WHEN SUM(is_raw_sigv4_ua) >= 1 OR SUM(is_offensive_sess) >= 1
+      THEN 'cloud_raw_sigv4_or_offensive_role_session'
     WHEN COUNT(DISTINCT principal_arn) >= 3
       THEN 'cloud_multi_identity_from_single_ip'
     ELSE 'cloud_ec2_role_external_replay'
@@ -89,7 +111,10 @@ FROM ct_norm
 GROUP BY window_15m, src_ip
 HAVING COUNT(DISTINCT principal_arn) >= 3
     OR SUM(is_ec2_role * is_sensitive_api) >= 1
-ORDER BY distinct_identities DESC, ec2_role_sensitive_calls DESC;
+    OR (SUM(is_ec2_role * is_ec2_assumerole) >= 1 AND (SUM(is_authz_denied) >= 1 OR COUNT(DISTINCT event_source) >= 3))
+    OR SUM(is_raw_sigv4_ua) >= 1
+    OR SUM(is_offensive_sess) >= 1
+ORDER BY distinct_identities DESC, ec2_role_sensitive_calls DESC, raw_sigv4_calls DESC;
 
 
 -- -----------------------------------------------------------------------------

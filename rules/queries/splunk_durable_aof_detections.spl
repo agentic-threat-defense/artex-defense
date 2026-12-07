@@ -87,6 +87,9 @@ index=aws sourcetype=aws:cloudtrail
   AND NOT match(principal_arn, "(?i)(terraform|atlantis|spacelift|github-actions|gitlab-ci|cloudformation|aws-config|AWSConfig-Describe|cloudcustodian|SecurityMonkey|Cloudsploit|datadog|wiz|orca|prisma|cspm)")
 | eval is_authz_denied=if(match(coalesce(errorCode, ""), "(?i)(Client\\.DryRunOperation|AccessDenied|UnauthorizedOperation|Forbidden|PermissionDenied|NotAuthorized)"), 1, 0)
 | eval is_high_val_svc=if(match(eventSource, "(?i)^(iam|sts|secretsmanager|ssm|kms|ec2|s3|lambda|cloudtrail)\\.amazonaws\\.com$"), 1, 0)
+| eval is_raw_sigv4_ua=if(match(coalesce(userAgent, ""), "(?i)(^|\\[|\\s)(Python-urllib/|python-requests/|curl/)\\d"), 1, 0)
+| eval is_offensive_sess=if(match(principal_arn, "(?i)assumed-role/[^/]+/(exploit|pentest|pen-test|redteam|red-team|artex|pwn)([-_a-z0-9]*)$"), 1, 0)
+| eval is_ec2_assumerole=if(eventName="AssumeRole" AND match(principal_arn, "(?i)assumed-role/[^/]+/i-[0-9a-f]{8,17}$"), 1, 0)
 | eval raw_ts=_time
 | bucket _time span=2m
 | stats count as api_calls
@@ -94,6 +97,9 @@ index=aws sourcetype=aws:cloudtrail
         sum(is_high_val_svc) as high_val_calls
         sum(is_authz_denied) as authz_denials
         dc(eval(if(is_authz_denied=1, eventName, null()))) as distinct_denied_apis
+        sum(is_raw_sigv4_ua) as raw_sigv4_hits
+        sum(is_offensive_sess) as offensive_sess_hits
+        sum(is_ec2_assumerole) as ec2_assumerole_hits
         min(raw_ts) as first_ts max(raw_ts) as last_ts
         values(eventSource) as services
         values(userAgent) as uas
@@ -102,6 +108,9 @@ index=aws sourcetype=aws:cloudtrail
 | where (distinct_services >= 5 AND high_val_calls >= 1)
    OR (api_calls >= 10 AND span_s <= 2)
    OR distinct_denied_apis >= 5
+   OR raw_sigv4_hits >= 1
+   OR offensive_sess_hits >= 1
+   OR (ec2_assumerole_hits >= 1 AND (distinct_denied_apis >= 1 OR distinct_services >= 3))
 | eval detection="cloud_stolen_key_burst_or_denied_sweep"
 | sort -distinct_services, -distinct_denied_apis, -api_calls
 

@@ -57,6 +57,10 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
               OR full_low LIKE "*fd00:ec2::254*"
               OR full_low LIKE "*169*254*.nip.io*"
               OR full_low LIKE "*169*254*.sslip.io*"
+              OR full_low LIKE "*latest%2fmeta-data*"
+              OR full_low LIKE "*latest%2fapi%2ftoken*"
+              OR full_low LIKE "*%2f2852039166*"
+              OR full_low LIKE "*%2f2852039170*"
               OR full_low RLIKE "(.*[/:@=?#\\&])?(2852039166|2852039170)([/:?#\\&].*)?"
 | STATS
     total_reqs = COUNT(*),
@@ -256,7 +260,10 @@ FROM logs-aws.cloudtrail-*
            event.action == "GetSecretValue"
            OR (event.action IN ("GetParameter", "GetParameters", "GetParametersByPath") AND params_low LIKE "*withdecryption*true*")
            OR (event.action == "DescribeInstanceAttribute" AND params_low LIKE "*userdata*")
-       )
+       ),
+       is_raw_sigv4_ua = ua_low RLIKE "(.*\\[|.* )?(python\\-urllib/[0-9]|python\\-requests/[0-9]|curl/[0-9]).*",
+       is_offensive_session = arn_low RLIKE ".*:assumed\\-role/[^/]+/(exploit|pentest|pen\\-test|redteam|red\\-team|artex|pwn)([\\-_a-z0-9]*)?",
+       is_ec2_instance_role = arn_low RLIKE ".*:assumed\\-role/[^/]+/i\\-[0-9a-f]{8,17}"
 | WHERE NOT is_console_session
   AND NOT is_aws_internal_src
   AND NOT arn_low RLIKE ".*(terraform|atlantis|spacelift|github-actions|gitlab-ci|aws-config|cloudcustodian|cloudsploit|securitymonkey|datadog|wiz|orca|prisma|cspm).*"
@@ -269,13 +276,19 @@ FROM logs-aws.cloudtrail-*
     dryrun_hits = COUNT(*) WHERE err_str == "Client.DryRunOperation",
     cw_secret_hits = COUNT(*) WHERE event.action == "FilterLogEvents" AND params_low RLIKE ".*(password|akia|asia|secret|token|bearer).*",
     userdata_or_ssm = COUNT(*) WHERE is_secret_read,
+    raw_sigv4_hits = COUNT(*) WHERE is_raw_sigv4_ua,
+    offensive_sess_hits = COUNT(*) WHERE is_offensive_session,
+    ec2_assumerole_hits = COUNT(*) WHERE is_ec2_instance_role AND event.action == "AssumeRole",
     first_seen = MIN(@timestamp),
     last_seen = MAX(@timestamp)
   BY aws.cloudtrail.user_identity.arn, src_low, bucket = DATE_TRUNC(15 minutes, @timestamp)
 | WHERE cw_secret_hits >= 1
      OR dryrun_hits >= 4
      OR userdata_or_ssm >= 4
+     OR raw_sigv4_hits >= 1
+     OR offensive_sess_hits >= 1
+     OR (ec2_assumerole_hits >= 1 AND (denied_actions >= 1 OR distinct_services >= 3))
      OR (distinct_services >= 5 AND distinct_actions >= 6 AND high_val_calls >= 1)
      OR (denied_actions >= 4 AND (userdata_or_ssm >= 1 OR distinct_services >= 3))
-| SORT cw_secret_hits DESC, dryrun_hits DESC, distinct_services DESC, calls DESC
+| SORT cw_secret_hits DESC, raw_sigv4_hits DESC, offensive_sess_hits DESC, dryrun_hits DESC, distinct_services DESC, calls DESC
 | LIMIT 100
