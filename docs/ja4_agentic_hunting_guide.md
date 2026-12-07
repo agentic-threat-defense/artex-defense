@@ -26,6 +26,21 @@ flowchart TD
     G --> L["Detect Outside JA4+:<br/>Causal TLS Loop + Honey Canaries"]
 ```
 
+### 1.1 Decision Matrix: When to Correlate TLS (`JA4`) with `User-Agent` (and When Not To)
+
+A recurring detection-engineering debate is whether pairing TLS fingerprints (`JA4`) with suspicious `User-Agent` strings produces higher-confidence alerts. The answer depends strictly on **which UA class** you are inspecting and **where your sensor sits**:
+
+| Scenario | Recommended Architecture | Confidence / Tier | Why |
+| :--- | :--- | :--- | :--- |
+| **1. Explicit / suspicious harness UA** (`norma/`, `artex-*`, `CyberStrikeAI`, `HexStrike-`, `ScopeWeaver`, `authorized-exposure-audit`) | **Alert directly at L7** (no TLS gate required; attach `JA4` as optional analyst enrichment only) | **High (`alert`)** | Waiting for or requiring TLS `JA4` correlation adds zero detection value and creates blind spots behind TLS-terminating L7 proxies/CDNs and on cleartext HTTP sensors. |
+| **2. Normal Browser UA + Non-Browser `JA4` / Stripped CLI `JA4H`** (`Chrome/131` emitted by `curl`, Python, Go, `httpx`) | **Correlate `JA4`/`JA4H` + `User-Agent`** — emit `hunt` standalone, promote to `alert` with `>=3` non-asset `4xx` errors across `>=2` paths (or write `4xx`) | **`hunt` -> High (`alert`)** | **This is where `JA4` + UA correlation shines.** Standalone mismatch stays `hunt` to absorb corporate SWGs and legacy middleboxes; pairing with `4xx`/probe behavior yields high-confidence alerting. |
+| **3. Multi-Tool Harness** (`1` Go `JA4` stack + `>=3` UA families, or `>=3` normalized `(JA4_b, JA4_c)` stacks) | **Correlate `(JA4_b, JA4_c)` stack cardinality + UA families + `4xx` errors** | **High (`alert`)** | Catches ARTEX both with its Go recording proxy **ON** (`ja4_proxy_collapse_multi_ua`) and **OFF** (`ja4_client_stack_whiplash`), even when individual UAs look ordinary. |
+| **4. Real Playwright / Chromium or `uTLS` / `curl_cffi`** (Authentic Browser UA + Authentic Browser `JA4`) | **Do not rely on `JA4` + UA** — use client-agnostic HTTP behavioral loops & passive honey-routes | **High (`alert`)** | Both TLS and HTTP headers match a real browser. Detect via OpenAPI spec harvest, multi-class `4xx` calibration, write `4xx -> 2xx` correction, IMDS SSRF, and unlinked canary routes. |
+
+> [!IMPORTANT]
+> **Passive NSM Visibility Boundary (`YAF` / `Zeek` / `Suricata` without SSL Inspection):**
+> On a passive network tap without TLS decryption, **HTTPS flows expose `tls.ja4` and SNI, NOT `User-Agent`** (encrypted inside TLS), while **cleartext HTTP flows expose `User-Agent`, NOT `tls.ja4`**. Correlating `JA4` and `User-Agent` on the *same* request requires telemetry collected at a **TLS-terminating edge** (WAF, Cloudflare, NGINX/HAProxy/Envoy with a JA4 module, F5, or an SSL-inspecting proxy). On passive encrypted-only taps, run TLS-only `(JA4_b, JA4_c)` stack whiplash and raw-IP (`t13i`/`t12i`) hunting (see **Q4** in [`rules/queries/elastic_ja4_ua_correlation.esql`](../rules/queries/elastic_ja4_ua_correlation.esql)).
+
 ---
 
 ## 2. Five Reasons Static JA4 Blocklists Break in Production
@@ -205,6 +220,14 @@ That creates two high-signal, client-agnostic wire anomalies that real native cl
 
 > [!NOTE]
 > **Reverse-Proxy Deployment Caveat:** Legitimate Go-based reverse/forward proxies (e.g., **Caddy**, **Traefik**, Go `httputil.ReverseProxy`) also re-serialize HTTP headers alphabetically. Deploy `sid:9100028` and `Go_MITM_Header_Reserialization` at the **outer internet edge** (in front of internal Go reverse proxies) and add any trusted Go proxy IPs to `ArtexDefense::trusted_go_reverse_proxies` in Zeek.
+
+### 4.6 Elastic ES|QL (`JA4` / `JA4H` + `User-Agent`) 4-Query Correlation Pack
+
+For Elastic Stack (`8.x` / `9.x`) deployments using generic ECS fields (`tls.ja4`, `tls.ja4h`, `user_agent.original`, `http.response.status_code`, `url.path`), use the live-verified 4-query ES|QL pack in [`rules/queries/elastic_ja4_ua_correlation.esql`](../rules/queries/elastic_ja4_ua_correlation.esql):
+- **Q1 (`direct_suspicious_agentic_ua`):** Direct L7 `alert` on explicit/harness UAs with zero TLS dependency.
+- **Q2 (`browser_ua_stack_impersonation`):** Browser-UA vs. non-browser `JA4` / stripped-CLI `JA4H` (`tier = "hunt"` standalone -> `tier = "alert"` on `>=3` non-asset `4xx` errors across `>=2` paths or write `4xx`).
+- **Q3 (`ja4_proxy_collapse_multi_ua` & `ja4_client_stack_whiplash`):** Normalized `(JA4_b, JA4_c)` proxy-ON collapse and proxy-OFF multi-stack whiplash with `4xx` corroboration.
+- **Q4 (`tls_only_ja4_stack_whiplash` & `tls_only_raw_ip_no_sni`):** Passive encrypted-only `JA4` hunting for NetFlow/Zeek/Suricata taps without SSL decryption.
 
 ---
 

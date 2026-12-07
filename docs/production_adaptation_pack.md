@@ -195,3 +195,17 @@ ORDER BY distinct_dst_ips DESC;
    - **Tier A (`>=70`, Alert):** Known ARTEX/BLOODALCHEMY/console artifacts, `w3wp/nginx -> shell`, SSRF + upload webshell, Entra SP fail→success→Key Vault/SAS, AD Kerberoast/DCSync/`vshell`/`AdaptixC2`/`WISP`, multi-account spray (`>=8` distinct users), sawtooth LLM relay (`>=4` turns, `>=12KB`, `>=2.5x`).
    - **Tier B (`45–69`, Corroborate/Hunt):** Single behavioral signals (`ja4_client_stack_whiplash`, `llm_cli_context_idioms`, `multi_worker_redundant_recon`, `think_act_bimodal_cadence`).
    - **Tier C (`<45`, Context/Enrichment Only):** Standalone volumetric bursts, workstation LLM egress, standalone `:8080`, perishable campaign IPs (`38.244.50[.]120`, `144.172.64[.]60`, `144.172.64[.]99`, `144.172.64[.]128`, `89.46.234[.]50`, `sqlserver-sqlite[.]com`).
+
+---
+
+## 5. Per-Entity 30-Day Rolling SIEM Baselines (Replacing Global Static Thresholds)
+
+Static global thresholds (such as `distinct_services >= 5` or fixed HTTP `4xx` counts) either create alert fatigue on busy legitimate automation (Terraform/CSPM/CI roles, noisy legacy vhosts) or miss compromised low-privilege principals whose normal baseline is `1` service.
+
+Drop-in **30-day rolling entity baseline packs** (comparing each entity's prior 29-day daily profile against the last 24h without lookup tables or subsearch truncation) are available across all three primary enterprise SIEMs:
+
+| SIEM Platform | Query Pack | Coverage (`B1`–`B4`) |
+| :--- | :--- | :--- |
+| **Elastic ES\|QL (ECS 8.x/9.x)** *(live-verified on ES 9.5.3)* | [`rules/queries/rolling_baselines_elastic_esql.esql`](../rules/queries/rolling_baselines_elastic_esql.esql) | **B1:** AWS CloudTrail per-principal service fanout & access-denied spikes (`>=3x` 29d daily avg & `> max+2`); **B2:** Per-principal first-seen external source IP drift (zero static IP allowlists); **B3:** Okta/Entra/Workspace per-user new-IP CLI/failure bursts; **B4:** Per-vhost HTTP `4xx` & URI-entropy spikes. |
+| **Microsoft Sentinel / Defender XDR (KQL)** | [`rules/queries/rolling_baselines_microsoft_kql.kql`](../rules/queries/rolling_baselines_microsoft_kql.kql) | Native `let baseline ... join kind=leftouter / leftanti` equivalents across `AWSCloudTrail`, `SigninLogs`, and `W3CIISLog` / `AppServiceHTTPLogs`. |
+| **Splunk SPL** | [`rules/queries/rolling_baselines_splunk_spl.spl`](../rules/queries/rolling_baselines_splunk_spl.spl) | Single-pass `earliest=-30d@d` `bucket _time span=1d` + `stats` pipelines (avoids Splunk's 50,000-row subsearch `join` cap). |

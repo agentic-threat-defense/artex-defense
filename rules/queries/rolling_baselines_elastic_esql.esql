@@ -1,0 +1,237 @@
+// ============================================================================
+// ARTEX / Autonomous Agentic Offensive Framework — Per-Entity 30-Day Rolling
+// SIEM Baselines for Elastic ES|QL (100% Generic ECS 8.x / 9.x)
+//
+// WHY ROLLING BASELINES MATTER:
+//   Static global thresholds (e.g. "distinct_services >= 5") either generate
+//   noise on legitimate multi-service automation (Terraform/CSPM/CI roles) or
+//   miss compromised low-privilege principals whose normal baseline is 1 service.
+//   These 4 queries replace static thresholds with per-entity 29-day rolling
+//   baselines vs. the last 24h using native ES|QL two-stage STATS (zero lookup
+//   indices or self-joins required).
+//
+// HOW TO USE IN ELASTIC DISCOVER / ELASTIC SECURITY RULES:
+//   - Keep your Data View's auto-generated `FROM ...` line and paste starting
+//     at `| WHERE ...` below.
+//   - For high-volume 30-day clusters, schedule as a 1h–24h Elastic Security
+//     ES|QL rule or materialize daily rollups via an Elasticsearch Transform.
+// ============================================================================
+
+
+// ============================================================================
+// B1. [CLOUD IAM] Per-Principal 30-Day AWS CloudTrail Service Fanout & Denial
+//     Rolling Baseline
+//     - Automatically silences noisy CI/CSPM principals whose 29d daily baseline
+//       already touches 8+ services every day.
+//     - Alerts when an established principal spikes >= 3x its 29d daily average
+//       (and exceeds its 29d daily max + 2 services), OR when a brand-new
+//       principal (`baseline_days == 0`) bursts across >= 4 services with
+//       denials or secret reads.
+// ============================================================================
+FROM logs-aws.cloudtrail-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND aws.cloudtrail.user_identity.arn IS NOT NULL
+  AND source.ip IS NOT NULL
+| EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
+       src_low = TO_LOWER(TO_STRING(source.ip)),
+       ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
+       key_id = COALESCE(TO_STRING(aws.cloudtrail.user_identity.access_key_id), ""),
+       err_str = COALESCE(TO_STRING(aws.cloudtrail.error_code), TO_STRING(error.code), ""),
+       sess_ts = COALESCE(TO_STRING(aws.cloudtrail.user_identity.session_context.creation_date), ""),
+       params_low = TO_LOWER(COALESCE(TO_STRING(aws.cloudtrail.request_parameters), "")),
+       is_console = event.action == "ConsoleLogin"
+                 OR (sess_ts != ""
+                     AND ua_low RLIKE ".*(console\\.[a-z0-9.\\-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/(jakarta|netty)|awsconsole|aws console).*"
+                     AND NOT (key_id LIKE "AKIA*")),
+       is_denied = err_str IN ("Client.DryRunOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "Client.UnauthorizedOperation"),
+       is_secret = event.action == "GetSecretValue"
+                OR (event.action IN ("GetParameter", "GetParameters", "GetParametersByPath") AND params_low LIKE "*withdecryption*true*")
+                OR (event.action == "DescribeInstanceAttribute" AND params_low LIKE "*userdata*"),
+       day_bucket = DATE_TRUNC(1 day, @timestamp),
+       is_recent_ev = @timestamp >= NOW() - 24 hours
+| WHERE NOT is_console
+  AND NOT (src_low == "aws internal" OR src_low LIKE "*.amazonaws.com")
+| STATS
+    day_calls = COUNT(*),
+    day_services = COUNT_DISTINCT(event.provider),
+    day_actions = COUNT_DISTINCT(event.action),
+    day_denied = COUNT(*) WHERE is_denied,
+    day_secrets = COUNT(*) WHERE is_secret
+  BY aws.cloudtrail.user_identity.arn, is_recent_ev, day_bucket
+| STATS
+    baseline_days = COUNT(*) WHERE NOT is_recent_ev,
+    baseline_avg_services_raw = AVG(day_services) WHERE NOT is_recent_ev,
+    baseline_max_services_raw = MAX(day_services) WHERE NOT is_recent_ev,
+    baseline_avg_denied_raw = AVG(day_denied) WHERE NOT is_recent_ev,
+    recent_calls_raw = SUM(day_calls) WHERE is_recent_ev,
+    recent_services_raw = MAX(day_services) WHERE is_recent_ev,
+    recent_actions_raw = MAX(day_actions) WHERE is_recent_ev,
+    recent_denied_raw = SUM(day_denied) WHERE is_recent_ev,
+    recent_secrets_raw = SUM(day_secrets) WHERE is_recent_ev
+  BY aws.cloudtrail.user_identity.arn
+| EVAL baseline_avg_services = ROUND(COALESCE(baseline_avg_services_raw, 0.0), 2),
+       baseline_max_services = COALESCE(baseline_max_services_raw, TO_LONG(0)),
+       baseline_avg_denied = ROUND(COALESCE(baseline_avg_denied_raw, 0.0), 2),
+       recent_calls = COALESCE(recent_calls_raw, TO_LONG(0)),
+       recent_services = COALESCE(recent_services_raw, TO_LONG(0)),
+       recent_actions = COALESCE(recent_actions_raw, TO_LONG(0)),
+       recent_denied = COALESCE(recent_denied_raw, TO_LONG(0)),
+       recent_secrets = COALESCE(recent_secrets_raw, TO_LONG(0))
+| WHERE recent_calls >= 5
+| EVAL svc_ratio = ROUND(recent_services * 1.0 / GREATEST(baseline_avg_services, 1.0), 2),
+       anomaly_reason = CASE(
+         baseline_days >= 3 AND recent_services >= 4 AND svc_ratio >= 3.0 AND recent_services >= baseline_max_services + 2,
+         "established_principal_service_fanout_spike",
+         baseline_days >= 3 AND recent_denied >= 5 AND recent_denied >= baseline_avg_denied * 4.0 + 3,
+         "established_principal_access_denied_spike",
+         baseline_days == 0 AND recent_services >= 4 AND (recent_denied >= 2 OR recent_secrets >= 1),
+         "first_seen_principal_high_risk_burst",
+         null
+       )
+| WHERE anomaly_reason IS NOT NULL
+| SORT recent_secrets DESC, svc_ratio DESC, recent_denied DESC
+| LIMIT 100
+
+
+// ============================================================================
+// B2. [CLOUD IAM / IMDS REPLAY] Per-Principal First-Time-Seen External Egress
+//     IP Drift (30-Day Rolling Baseline — Zero Static IP Allowlists)
+//     - Excludes private/internal RFC1918/CGNAT/link-local IPs so VPC-endpoint
+//       CloudTrail events do not fire as external egress.
+//     - Normalizes EC2 instance-role ARNs (`assumed-role/<Role>/i-<id>` ->
+//       `assumed-role/<Role>`) in the baseline key so newly launched Auto
+//       Scaling / EKS / Spot instances egressing via the role's established
+//       NAT Gateway IP match the 29d baseline (0 FP), while stolen IMDS creds
+//       replayed from an attacker VPS IP still alert immediately with the
+//       exact instance ARN preserved in `sample_arns`.
+// ============================================================================
+FROM logs-aws.cloudtrail-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND aws.cloudtrail.user_identity.arn IS NOT NULL
+  AND source.ip IS NOT NULL
+  AND NOT CIDR_MATCH(
+      TO_IP(source.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+      "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+    )
+| EVAL arn_low = TO_LOWER(TO_STRING(aws.cloudtrail.user_identity.arn)),
+       src_low = TO_LOWER(TO_STRING(source.ip)),
+       prov_low = TO_LOWER(COALESCE(TO_STRING(event.provider), "")),
+       is_recent = @timestamp >= NOW() - 24 hours,
+       is_ec2_role = arn_low RLIKE ".*:assumed\\-role/[^/]+/i\\-[0-9a-f]{8,17}",
+       principal_key = CASE(
+         arn_low RLIKE ".*:assumed\\-role/[^/]+/i\\-[0-9a-f]{8,17}" AND LOCATE(arn_low, "/i-") > 1,
+         SUBSTRING(arn_low, 1, GREATEST(LOCATE(arn_low, "/i-") - 1, 0)),
+         arn_low
+       ),
+       is_sensitive = event.action IN (
+           "AssumeRole", "GetCallerIdentity", "GetSecretValue", "GetParameter",
+           "GetParameters", "GetParametersByPath", "DescribeInstanceAttribute",
+           "ListBuckets", "ListUsers", "ListRoles", "ListAttachedRolePolicies"
+         )
+         OR prov_low IN ("iam.amazonaws.com", "sts.amazonaws.com", "secretsmanager.amazonaws.com", "ssm.amazonaws.com")
+| WHERE NOT (src_low == "aws internal" OR src_low LIKE "*.amazonaws.com")
+| STATS
+    baseline_hits = COUNT(*) WHERE NOT is_recent,
+    recent_hits = COUNT(*) WHERE is_recent,
+    recent_sensitive_hits = COUNT(*) WHERE is_recent AND is_sensitive,
+    recent_services = COUNT_DISTINCT(event.provider) WHERE is_recent,
+    is_ec2 = MAX(CASE(is_ec2_role, 1, 0)),
+    sample_arns = VALUES(aws.cloudtrail.user_identity.arn) WHERE is_recent,
+    sample_actions = VALUES(event.action) WHERE is_recent,
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY principal_key, source.ip
+| WHERE baseline_hits == 0
+  AND recent_hits >= 2
+  AND recent_sensitive_hits >= 1
+  AND (is_ec2 == 1 OR recent_services >= 2)
+| EVAL tier = CASE(is_ec2 == 1 AND recent_services >= 2, "alert", "hunt"),
+       detection = "rolling_30d_first_seen_principal_source_ip"
+| SORT tier ASC, recent_services DESC, recent_sensitive_hits DESC
+| LIMIT 100
+
+
+// ============================================================================
+// B3. [IDENTITY / SSO] Per-User 30-Day Rolling IdP Baseline
+//     (Okta System Log / Microsoft Entra ID / Google Workspace — Generic ECS)
+//     - Flags users authenticating or calling IdP APIs in the last 24h from a
+//       never-before-seen `(user.name, source.ip)` paired with a non-browser /
+//       CLI User-Agent, OR suffering a sudden failure spike vs. 29d baseline.
+// ============================================================================
+FROM logs-okta.system-*, logs-azure.signinlogs-*, logs-google_workspace.login-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND user.name IS NOT NULL
+  AND source.ip IS NOT NULL
+| EVAL user_low = TO_LOWER(TO_STRING(user.name)),
+       ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
+       outcome_low = TO_LOWER(COALESCE(TO_STRING(event.outcome), "")),
+       is_recent = @timestamp >= NOW() - 24 hours,
+       is_fail = outcome_low IN ("failure", "failed", "deny", "denied"),
+       is_cli_or_headless_ua = ua_low RLIKE ".*(curl/|python\\-|httpx|go\\-http\\-client|headlesschrome|playwright|selenium|powershell|azcli|aws\\-cli|botocore).*"
+| STATS
+    baseline_ip_hits = COUNT(*) WHERE NOT is_recent,
+    recent_ip_hits = COUNT(*) WHERE is_recent,
+    recent_fails = COUNT(*) WHERE is_recent AND is_fail,
+    recent_cli_ua_hits = COUNT(*) WHERE is_recent AND is_cli_or_headless_ua,
+    sample_uas = VALUES(user_agent.original) WHERE is_recent,
+    sample_actions = VALUES(event.action) WHERE is_recent,
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY user_low, source.ip
+| WHERE baseline_ip_hits == 0
+  AND recent_ip_hits >= 2
+  AND (recent_cli_ua_hits >= 1 OR recent_fails >= 5)
+| EVAL tier = CASE(recent_cli_ua_hits >= 1 AND recent_fails >= 3, "alert", "hunt"),
+       detection = "rolling_30d_idp_new_ip_cli_or_fail_burst"
+| SORT tier ASC, recent_cli_ua_hits DESC, recent_fails DESC
+| LIMIT 100
+
+
+// ============================================================================
+// B4. [WEB / API] Per-VHost 30-Day Rolling HTTP 4xx & URI-Entropy Anomaly
+//     - Automatically absorbs chronically noisy legacy web apps / endpoints
+//       while alerting when a source IP triggers a sudden non-asset 4xx and
+//       distinct-path surge far above that specific vhost's 29d daily baseline.
+// ============================================================================
+FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND source.ip IS NOT NULL
+  AND destination.domain IS NOT NULL
+  AND http.response.status_code IS NOT NULL
+| EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+       path_low = MV_FIRST(SPLIT(path_raw, "?")),
+       status_num = TO_INTEGER(http.response.status_code),
+       day_bucket = DATE_TRUNC(1 day, @timestamp),
+       is_recent_ev = @timestamp >= NOW() - 24 hours
+| WHERE status_num >= 400 AND status_num < 500
+  AND NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
+| STATS
+    day_4xx = COUNT(*),
+    day_paths = COUNT_DISTINCT(path_low),
+    day_4xx_codes = COUNT_DISTINCT(status_num)
+  BY destination.domain, source.ip, is_recent_ev, day_bucket
+| STATS
+    baseline_days = COUNT(*) WHERE NOT is_recent_ev,
+    baseline_avg_4xx_raw = AVG(day_4xx) WHERE NOT is_recent_ev,
+    baseline_max_paths_raw = MAX(day_paths) WHERE NOT is_recent_ev,
+    recent_4xx_raw = SUM(day_4xx) WHERE is_recent_ev,
+    recent_paths_raw = MAX(day_paths) WHERE is_recent_ev,
+    recent_4xx_codes_raw = MAX(day_4xx_codes) WHERE is_recent_ev
+  BY destination.domain, source.ip
+| EVAL baseline_avg_4xx = ROUND(COALESCE(baseline_avg_4xx_raw, 0.0), 2),
+       baseline_max_paths = COALESCE(baseline_max_paths_raw, TO_LONG(0)),
+       recent_4xx = COALESCE(recent_4xx_raw, TO_LONG(0)),
+       recent_paths = COALESCE(recent_paths_raw, TO_LONG(0)),
+       recent_4xx_codes = COALESCE(recent_4xx_codes_raw, TO_LONG(0))
+| WHERE recent_4xx >= 15
+  AND recent_paths >= 6
+  AND recent_4xx_codes >= 2
+  AND (
+      (baseline_days == 0 AND recent_4xx_codes >= 3)
+      OR (baseline_days >= 3 AND recent_4xx >= baseline_avg_4xx * 4.0 AND recent_paths >= baseline_max_paths + 5)
+  )
+| EVAL spike_ratio = ROUND(recent_4xx * 1.0 / GREATEST(baseline_avg_4xx, 1.0), 2),
+       detection = "rolling_30d_web_4xx_uri_entropy_spike"
+| SORT recent_4xx_codes DESC, spike_ratio DESC, recent_paths DESC
+| LIMIT 100

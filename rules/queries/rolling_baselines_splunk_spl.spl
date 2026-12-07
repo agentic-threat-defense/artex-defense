@@ -1,0 +1,159 @@
+# ==============================================================================
+# ARTEX / Autonomous Agentic Offensive Framework — Per-Entity 30-Day Rolling
+# SIEM Baselines for Splunk SPL
+#
+# Single-pass 30-day (`earliest=-30d@d`) entity baselining — avoids Splunk's
+# 50,000-row subsearch `join` limit by computing 29-day daily rollups vs. last
+# 24h directly in `stats` pipelines.
+#
+# Covers:
+#   B1. AWS CloudTrail per-principal service fanout & access-denied spikes
+#   B2. AWS CloudTrail per-principal first-time-seen external source IP drift
+#   B3. IdP / SSO (Okta / Entra / Workspace) per-user new-IP CLI / fail bursts
+#   B4. Web / API per-vhost 4xx & URI-entropy rolling spikes
+# ==============================================================================
+
+
+# ------------------------------------------------------------------------------
+# B1. [CLOUD IAM] Per-Principal 30-Day AWS CloudTrail Service Fanout & Denial
+#     Rolling Baseline
+# ------------------------------------------------------------------------------
+index=aws_cloudtrail earliest=-30d@d latest=now
+| eval arn=coalesce('userIdentity.arn', userIdentity_arn, ""),
+       src=lower(coalesce(sourceIPAddress, src_ip, "")),
+       ua=lower(coalesce(userAgent, "")),
+       err=coalesce(errorCode, ""),
+       key_id=coalesce('userIdentity.accessKeyId', ""),
+       sess_ts=coalesce('userIdentity.sessionContext.attributes.creationDate', ""),
+       params=lower(coalesce(requestParameters, ""))
+| where arn!="" AND src!="" AND src!="aws internal" AND NOT like(src, "%.amazonaws.com")
+| eval is_console=if(eventName="ConsoleLogin" OR (sess_ts!="" AND match(ua, "(console\\.[a-z0-9.-]*amazonaws\\.com|signin\\.amazonaws\\.com|s3console|aws-internal/|coral/(jakarta|netty)|awsconsole|aws console)") AND NOT like(key_id, "AKIA%")), 1, 0)
+| where is_console=0
+| eval is_denied=if(err IN ("Client.DryRunOperation","AccessDenied","AccessDeniedException","UnauthorizedOperation","Client.UnauthorizedOperation"), 1, 0),
+       is_secret=if(eventName="GetSecretValue" OR (eventName IN ("GetParameter","GetParameters","GetParametersByPath") AND like(params, "%withdecryption%true%")) OR (eventName="DescribeInstanceAttribute" AND like(params, "%userdata%")), 1, 0),
+       is_recent_ev=if(_time >= relative_time(now(), "-24h"), 1, 0)
+| bucket _time span=1d
+| stats count as day_calls
+        dc(eventSource) as day_services
+        dc(eventName) as day_actions
+        sum(is_denied) as day_denied
+        sum(is_secret) as day_secrets
+        by arn, is_recent_ev, _time
+| stats sum(eval(if(is_recent_ev=0, 1, 0))) as baseline_days
+        avg(eval(if(is_recent_ev=0, day_services, null()))) as baseline_avg_services
+        max(eval(if(is_recent_ev=0, day_services, null()))) as baseline_max_services
+        avg(eval(if(is_recent_ev=0, day_denied, null()))) as baseline_avg_denied
+        sum(eval(if(is_recent_ev=1, day_calls, 0))) as recent_calls
+        max(eval(if(is_recent_ev=1, day_services, 0))) as recent_services
+        max(eval(if(is_recent_ev=1, day_actions, 0))) as recent_actions
+        sum(eval(if(is_recent_ev=1, day_denied, 0))) as recent_denied
+        sum(eval(if(is_recent_ev=1, day_secrets, 0))) as recent_secrets
+        by arn
+| fillnull value=0 baseline_days baseline_avg_services baseline_max_services baseline_avg_denied recent_calls recent_services recent_denied recent_secrets
+| where recent_calls >= 5
+| eval baseline_avg_services=round(baseline_avg_services, 2),
+       svc_ratio=round(recent_services / max(baseline_avg_services, 1), 2),
+       anomaly_reason=case(
+         baseline_days>=3 AND recent_services>=4 AND svc_ratio>=3.0 AND recent_services>=baseline_max_services+2, "established_principal_service_fanout_spike",
+         baseline_days>=3 AND recent_denied>=5 AND recent_denied>=baseline_avg_denied*4+3, "established_principal_access_denied_spike",
+         baseline_days=0 AND recent_services>=4 AND (recent_denied>=2 OR recent_secrets>=1), "first_seen_principal_high_risk_burst",
+         true(), null()
+       )
+| where isnotnull(anomaly_reason)
+| sort -recent_secrets, -svc_ratio, -recent_denied
+| head 100
+
+
+# ------------------------------------------------------------------------------
+# B2. [CLOUD IAM / IMDS REPLAY] Per-Principal First-Time-Seen External Source IP
+#     Drift (30-Day Rolling Baseline — Zero Static IP Allowlists)
+#     - Excludes private RFC1918/CGNAT/link-local IPs (VPC endpoints).
+#     - Normalizes EC2 instance-role ARNs (`assumed-role/<Role>/i-<id>` ->
+#       `assumed-role/<Role>`) in `principal_key` so newly launched ASG/EKS/Spot
+#       instances behind an established NAT Gateway IP match the 29d baseline,
+#       while preserving exact instance IDs in `sample_arns`.
+# ------------------------------------------------------------------------------
+index=aws_cloudtrail earliest=-30d@d latest=now
+| eval arn=coalesce('userIdentity.arn', userIdentity_arn, ""),
+       arn_low=lower(arn),
+       src=lower(coalesce(sourceIPAddress, src_ip, "")),
+       is_recent=if(_time >= relative_time(now(), "-24h"), 1, 0),
+       is_ec2_role=if(match(arn_low, ":assumed-role/[^/]+/i-[0-9a-f]{8,17}$"), 1, 0),
+       principal_key=replace(arn_low, "/i-[0-9a-f]{8,17}$", ""),
+       is_sensitive=if(eventName IN ("AssumeRole","GetCallerIdentity","GetSecretValue","GetParameter","GetParameters","GetParametersByPath","DescribeInstanceAttribute","ListBuckets","ListUsers","ListRoles") OR lower(eventSource) IN ("iam.amazonaws.com","sts.amazonaws.com","secretsmanager.amazonaws.com","ssm.amazonaws.com"), 1, 0)
+| where arn!="" AND src!="" AND src!="aws internal" AND NOT like(src, "%.amazonaws.com")
+| where NOT (cidrmatch("10.0.0.0/8", src) OR cidrmatch("172.16.0.0/12", src) OR cidrmatch("192.168.0.0/16", src) OR cidrmatch("127.0.0.0/8", src) OR cidrmatch("169.254.0.0/16", src) OR cidrmatch("100.64.0.0/10", src))
+| stats sum(eval(if(is_recent=0, 1, 0))) as baseline_hits
+        sum(eval(if(is_recent=1, 1, 0))) as recent_hits
+        sum(eval(if(is_recent=1 AND is_sensitive=1, 1, 0))) as recent_sensitive_hits
+        dc(eval(if(is_recent=1, eventSource, null()))) as recent_services
+        max(is_ec2_role) as is_ec2
+        values(eval(if(is_recent=1, arn, null()))) as sample_arns
+        values(eval(if(is_recent=1, eventName, null()))) as sample_actions
+        min(_time) as first_seen
+        max(_time) as last_seen
+        by principal_key, src
+| where baseline_hits=0 AND recent_hits>=2 AND recent_sensitive_hits>=1 AND (is_ec2=1 OR recent_services>=2)
+| eval tier=if(is_ec2=1 AND recent_services>=2, "alert", "hunt"),
+       detection="rolling_30d_first_seen_principal_source_ip"
+| sort tier, -recent_services, -recent_sensitive_hits
+| head 100
+
+
+# ------------------------------------------------------------------------------
+# B3. [IDENTITY / SSO] Per-User 30-Day Rolling IdP Baseline
+#     (Okta / Entra ID / Google Workspace)
+# ------------------------------------------------------------------------------
+(index=okta OR index=azure_ad OR index=gsuite) earliest=-30d@d latest=now
+| eval user_low=lower(coalesce(user, actor_alternateId, userPrincipalName, "")),
+       src=coalesce(src_ip, client_ipAddress, ipAddress, ""),
+       ua_low=lower(coalesce(http_user_agent, client_userAgent_rawUserAgent, userAgent, "")),
+       outcome_low=lower(coalesce(outcome_result, resultType, action, "")),
+       is_recent=if(_time >= relative_time(now(), "-24h"), 1, 0),
+       is_fail=if(match(outcome_low, "(fail|deny|denied)") OR (isnum(outcome_low) AND outcome_low!="0"), 1, 0),
+       is_cli_ua=if(match(ua_low, "(curl/|python-|httpx|go-http-client|headlesschrome|playwright|selenium|powershell|azcli|aws-cli|botocore)"), 1, 0)
+| where user_low!="" AND src!=""
+| stats sum(eval(if(is_recent=0, 1, 0))) as baseline_ip_hits
+        sum(eval(if(is_recent=1, 1, 0))) as recent_ip_hits
+        sum(eval(if(is_recent=1 AND is_fail=1, 1, 0))) as recent_fails
+        sum(eval(if(is_recent=1 AND is_cli_ua=1, 1, 0))) as recent_cli_ua_hits
+        values(eval(if(is_recent=1, ua_low, null()))) as sample_uas
+        min(_time) as first_seen
+        max(_time) as last_seen
+        by user_low, src
+| where baseline_ip_hits=0 AND recent_ip_hits>=2 AND (recent_cli_ua_hits>=1 OR recent_fails>=5)
+| eval tier=if(recent_cli_ua_hits>=1 AND recent_fails>=3, "alert", "hunt"),
+       detection="rolling_30d_idp_new_ip_cli_or_fail_burst"
+| sort tier, -recent_cli_ua_hits, -recent_fails
+| head 100
+
+
+# ------------------------------------------------------------------------------
+# B4. [WEB / API] Per-VHost 30-Day Rolling HTTP 4xx & URI-Entropy Anomaly
+# ------------------------------------------------------------------------------
+(index=web OR index=proxy OR index=waf) earliest=-30d@d latest=now
+| eval status_num=tonumber(status),
+       path_low=lower(replace(coalesce(uri_path, uri, ""), "\\?.*$", "")),
+       vhost=lower(coalesce(dest_host, host_header, site, dest, "")),
+       is_recent_ev=if(_time >= relative_time(now(), "-24h"), 1, 0)
+| where status_num>=400 AND status_num<500 AND src_ip!="" AND vhost!=""
+| where NOT match(path_low, "\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)$")
+| bucket _time span=1d
+| stats count as day_4xx
+        dc(path_low) as day_paths
+        dc(status_num) as day_4xx_codes
+        by vhost, src_ip, is_recent_ev, _time
+| stats sum(eval(if(is_recent_ev=0, 1, 0))) as baseline_days
+        avg(eval(if(is_recent_ev=0, day_4xx, null()))) as baseline_avg_4xx
+        max(eval(if(is_recent_ev=0, day_paths, null()))) as baseline_max_paths
+        sum(eval(if(is_recent_ev=1, day_4xx, 0))) as recent_4xx
+        max(eval(if(is_recent_ev=1, day_paths, 0))) as recent_paths
+        max(eval(if(is_recent_ev=1, day_4xx_codes, 0))) as recent_4xx_codes
+        by vhost, src_ip
+| fillnull value=0 baseline_days baseline_avg_4xx baseline_max_paths recent_4xx recent_paths recent_4xx_codes
+| where recent_4xx>=15 AND recent_paths>=6 AND recent_4xx_codes>=2
+| where (baseline_days=0 AND recent_4xx_codes>=3) OR (baseline_days>=3 AND recent_4xx>=baseline_avg_4xx*4 AND recent_paths>=baseline_max_paths+5)
+| eval spike_ratio=round(recent_4xx / max(baseline_avg_4xx, 1), 2),
+       detection="rolling_30d_web_4xx_uri_entropy_spike"
+| sort -recent_4xx_codes, -spike_ratio, -recent_paths
+| head 100

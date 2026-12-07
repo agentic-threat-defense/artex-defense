@@ -2401,12 +2401,18 @@ def _inspect_window_signals(
                     reasons.add("known_artex_artifact")
                 indicators.add(f"{label}:{m.group(0)}")
 
-        # Spec-driven targeting: .js.map / openapi.json / runtime-config -> rapid API calls
+        # Spec-driven targeting: .js.map (ignore 4xx Chrome DevTools sourcemap misses) / openapi.json / runtime-config -> rapid API calls
         ev_path = ev.get("http_path", "")
         ev_method = ev.get("http_method", "").upper()
+        ev_status_raw = ev.get("status_code")
+        ev_status_int = int(ev_status_raw) if isinstance(ev_status_raw, (int, float)) else None
         if ev_path and SPEC_HARVEST_PATH_RE.search(ev_path):
-            saw_spec_harvest = True
-            indicators.add(f"spec_harvest:{ev_path[:80]}")
+            is_sourcemap_miss = ev_path.lower().split("?", 1)[0].endswith(".js.map") and (
+                ev_status_int is not None and ev_status_int >= 400
+            )
+            if not is_sourcemap_miss:
+                saw_spec_harvest = True
+                indicators.add(f"spec_harvest:{ev_path[:80]}")
         elif saw_spec_harvest and ev_path and (
             "/api/" in ev_path.lower() or ev_method in {"POST", "PUT", "PATCH"}
         ):

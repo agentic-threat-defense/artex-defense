@@ -1,0 +1,238 @@
+// ============================================================================
+// ARTEX / Autonomous Agentic Offensive Framework — TLS (JA4/JA4H) + User-Agent
+// Correlation Pack for Elastic ES|QL (100% Generic ECS 8.x / 9.x)
+//
+// ARCHITECTURAL PRINCIPLE (WHEN TO CORRELATE TLS + UA — AND WHEN NOT TO):
+//   1. Explicit / suspicious harness UAs (Q1): Alert directly at L7. Do NOT
+//      gate on TLS/JA4 — requiring TLS creates blind spots behind L7 reverse
+//      proxies/CDNs and on cleartext HTTP sensors.
+//   2. Normal Browser UA + Non-Browser JA4 / Stripped CLI JA4H (Q2): This is
+//      where TLS + UA correlation delivers high value. Spoofed curl/Python/Go
+//      clients claiming Chrome/Firefox/Edge emit `tier = "hunt"` standalone
+//      and promote to `tier = "alert"` when paired with non-asset 4xx probing.
+//   3. Multi-Tool Stack Whiplash & Recording-Proxy Collapse (Q3): Catches both
+//      proxy-OFF multi-tool agents (>=3 normalized (JA4_b, JA4_c) stacks) and
+//      ARTEX proxy-ON recording-proxy collapse (1 JA4 stack + >=3 UA families)
+//      during 4xx probing.
+//   4. Encrypted-Only Passive NSM / NetFlow Visibility (Q4): On passive HTTPS
+//      sensors without SSL decryption, HTTP User-Agent is encrypted; pivot to
+//      TLS-only (JA4_b, JA4_c) stack whiplash + raw-IP (no-SNI `t13i`/`t12i`)
+//      hunting.
+//   5. Real Headless Chromium / Playwright / uTLS: Emits authentic browser JA4
+//      and UA. Catch via client-agnostic HTTP behavioral loops in
+//      `rules/queries/elastic_durable_aof_esql.esql` (Q1 & Q2).
+//
+// DEPLOYMENT NOTES (Elastic Discover & Elastic Security ES|QL Rules):
+//   - Keep your Data View's auto-generated `FROM ...` line and paste starting
+//     at `| WHERE ...` below.
+//   - In Q2/Q3, TLS `JA4` + HTTP `User-Agent` on the same event require edge
+//     TLS termination (Cloudflare/WAF/NGINX/HAProxy/Envoy with JA4 module or
+//     SSL-decrypting proxy). Exclude trusted L7 TLS-reoriginating reverse
+//     proxies from TLS `JA4` evaluation (keep `JA4H` active).
+//   - Remove optional fields (e.g. `tls.ja4h`) from `COALESCE(...)` if unmapped
+//     in your index template.
+// ============================================================================
+
+
+// ============================================================================
+// Q1. [TIER 1 ALERT — NO TLS NEEDED] Direct Suspicious / Harness User-Agents
+//     Fires cleanly on L7 WAF/Web/Proxy logs with zero TLS/JA4 dependency.
+//     Includes optional `tls.ja4` enrichment (`ja4_list`) purely for analyst
+//     context when present.
+// ============================================================================
+FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*, logs-waf-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND user_agent.original IS NOT NULL
+| EVAL ua_raw = TO_STRING(user_agent.original),
+       ua_low = TO_LOWER(ua_raw),
+       path_low = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+       status_num = TO_INTEGER(http.response.status_code),
+       ja4_s = TRIM(COALESCE(TO_STRING(tls.ja4), ""))
+| WHERE ua_low RLIKE ".*(norma/[0-9]|norma\\-agent|artex\\-(enrich|readonly|worker|audit|pentest|auth\\-pentest|authorized\\-pentest|verify|spawn|selfupdate|update\\-check|agent|judge)|artex/[01]\\.[0-9]|artexprobe|artex\\-probe|scopeweaver|cyberstrikeai|hexstrike\\-|strix/|rex_enrich|redamon\\-aisurfacerecon/|llmleak\\-redteam/|authorized\\-(exposure\\-audit|security\\-research)|fuzz faster u fool|nuclei).*"
+   OR (ua_low LIKE "*security-testing*" AND ua_low LIKE "*authorized*")
+| STATS
+    reqs = COUNT(*),
+    distinct_paths = COUNT_DISTINCT(path_low),
+    err_4xx = COUNT(*) WHERE status_num >= 400 AND status_num < 500,
+    ja4_list = VALUES(ja4_s),
+    sample_paths = VALUES(path_low),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.domain, ua_raw
+| EVAL tier = "alert",
+       detection = "direct_suspicious_agentic_ua"
+| SORT last_seen DESC, reqs DESC
+| LIMIT 100
+
+
+// ============================================================================
+// Q2. [HUNT -> ALERT PROMOTION] Browser-UA vs. Non-Browser JA4 / Stripped JA4H
+//     Catches spoofed CLI/agent stacks (curl, Python, Go, httpx) claiming a
+//     modern Chrome/Firefox/Edge (90+) User-Agent.
+//     - Standalone mismatch (0-2 errors): emits `tier = "hunt"` (protects SOC
+//       from corporate SWG / legacy middlebox false positives).
+//     - Corroborated with >=3 non-asset 4xx errors across >=2 distinct paths
+//       (or >=3 distinct 4xx classes / write 4xx): promotes to `tier = "alert"`.
+//     - Exclude trusted L7 TLS-reoriginating reverse proxy IPs via CIDR_MATCH
+//       if inspecting backend web logs rather than outer-edge WAF logs.
+// ============================================================================
+FROM logs-nginx.access-*, logs-proxy-*, logs-waf-*, logs-cloudflare-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND user_agent.original IS NOT NULL
+  AND (tls.ja4 IS NOT NULL OR tls.ja4h IS NOT NULL)
+| EVAL ua_raw = TO_STRING(user_agent.original),
+       ua_low = TO_LOWER(ua_raw),
+       path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+       path_low = MV_FIRST(SPLIT(path_raw, "?")),
+       method_up = TO_UPPER(COALESCE(TO_STRING(http.request.method), "GET")),
+       status_num = TO_INTEGER(http.response.status_code),
+       ja4_low = TO_LOWER(TRIM(COALESCE(TO_STRING(tls.ja4), ""))),
+       ja4h_low = TO_LOWER(TRIM(COALESCE(TO_STRING(tls.ja4h), "")))
+| WHERE NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
+  AND NOT path_low RLIKE "/(healthz?|readyz?|livez?|metrics|status|ping)/?"
+| EVAL ua_claims_browser = ua_low RLIKE ".*(chrome|firefox|edg)/(9[0-9]|1[0-9]{2}).*"
+                       AND NOT ua_low RLIKE ".*(headlesschrome|electron/|playwright|selenium|cypress|; ?wv\\)|googlebot|bingbot|applebot|slurp|duckduckbot).*",
+       ja4_non_browser = ja4_low != ""
+                     AND ja4_low RLIKE "(t1[0-2][di]|t[0-9]{2}[di][0-9]{4}00_|t13[di](2[6-9]|[3-9][0-9])[0-9]{2}|t13[di][0-9]{2}0[0-8]).*",
+       ja4h_stripped_cli = ja4h_low != ""
+                       AND NOT (ja4h_low LIKE "op*" OR ja4h_low LIKE "co*" OR ja4h_low LIKE "he*")
+                       AND ja4h_low RLIKE "[a-z]{2}[0-9]{2}([cn][rn]0[0-5][a-z0-9]{4}|nn0[67]0000)_.*",
+       is_4xx = status_num >= 400 AND status_num < 500,
+       is_write_4xx = method_up IN ("POST", "PUT", "PATCH", "DELETE") AND status_num >= 400 AND status_num < 500
+| WHERE ua_claims_browser AND (ja4_non_browser OR ja4h_stripped_cli)
+| STATS
+    mismatch_reqs = COUNT(*),
+    distinct_paths = COUNT_DISTINCT(path_low),
+    err_4xx = COUNT(*) WHERE is_4xx,
+    distinct_4xx_codes = COUNT_DISTINCT(status_num) WHERE is_4xx,
+    distinct_4xx_paths = COUNT_DISTINCT(path_low) WHERE is_4xx,
+    write_4xx = COUNT(*) WHERE is_write_4xx,
+    ja4_impersonations = COUNT(*) WHERE ja4_non_browser,
+    ja4h_impersonations = COUNT(*) WHERE ja4h_stripped_cli,
+    ja4_list = VALUES(ja4_low),
+    ja4h_list = VALUES(ja4h_low),
+    ua_list = VALUES(ua_raw),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.domain, bucket = DATE_TRUNC(15 minutes, @timestamp)
+| WHERE distinct_paths >= 2
+| EVAL tier = CASE(
+    (err_4xx >= 3 AND distinct_4xx_paths >= 2) OR distinct_4xx_codes >= 3 OR write_4xx >= 1,
+    "alert",
+    "hunt"
+  ),
+       detection = "browser_ua_stack_impersonation"
+| SORT tier ASC, err_4xx DESC, distinct_paths DESC, mismatch_reqs DESC
+| LIMIT 100
+
+
+// ============================================================================
+// Q3. [BEHAVIORAL JA4 + UA] Recording-Proxy Collapse & Multi-JA4 Stack Whiplash
+//     Normalizes JA4 to its (JA4_b, JA4_c) stack suffix (`SUBSTRING(ja4, 12)`)
+//     so single-library SNI/ALPN/TLS-version shifts do not inflate stack counts.
+//     - Proxy ON (`ja4_proxy_collapse_multi_ua`): exactly 1 normalized JA4
+//       stack carrying >=3 distinct client UA families during >=3 non-asset 4xx.
+//     - Proxy OFF (`ja4_client_stack_whiplash`): >=3 distinct normalized JA4
+//       stacks from one source IP against one target during >=3 non-asset 4xx.
+// ============================================================================
+FROM logs-nginx.access-*, logs-proxy-*, logs-waf-*, logs-cloudflare-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND tls.ja4 IS NOT NULL
+| EVAL ua_low = TO_LOWER(COALESCE(TO_STRING(user_agent.original), "")),
+       path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+       path_low = MV_FIRST(SPLIT(path_raw, "?")),
+       status_num = TO_INTEGER(http.response.status_code),
+       ja4_s = TO_LOWER(TRIM(TO_STRING(tls.ja4))),
+       ja4_stack = CASE(
+         LENGTH(ja4_s) == 36 AND SUBSTRING(ja4_s, 11, 1) == "_" AND SUBSTRING(ja4_s, 24, 1) == "_",
+         SUBSTRING(ja4_s, 12),
+         ja4_s
+       ),
+       ua_family = CASE(
+         ua_low == "", null,
+         ua_low LIKE "*curl/*", "curl",
+         ua_low LIKE "*python-requests*" OR ua_low LIKE "*python-urllib*" OR ua_low LIKE "*aiohttp*", "python",
+         ua_low LIKE "*httpx*", "httpx",
+         ua_low LIKE "*go-http-client*", "go",
+         ua_low LIKE "*nuclei*", "nuclei",
+         ua_low LIKE "*firefox/*", "firefox",
+         ua_low LIKE "*chrome/*" OR ua_low LIKE "*edg/*" OR ua_low LIKE "*safari/*", "browser",
+         "other"
+       ),
+       is_4xx = status_num >= 400 AND status_num < 500
+| WHERE NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
+  AND ja4_s != ""
+| STATS
+    total_reqs = COUNT(*),
+    err_4xx = COUNT(*) WHERE is_4xx,
+    distinct_4xx_paths = COUNT_DISTINCT(path_low) WHERE is_4xx,
+    distinct_ja4_stacks = COUNT_DISTINCT(ja4_stack),
+    distinct_ua_families = COUNT_DISTINCT(ua_family) WHERE ua_family != "other",
+    ja4_list = VALUES(ja4_s),
+    ua_families = VALUES(ua_family),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.domain, bucket = DATE_TRUNC(15 minutes, @timestamp)
+| EVAL pattern = CASE(
+    distinct_ja4_stacks == 1 AND distinct_ua_families >= 3 AND err_4xx >= 3 AND distinct_4xx_paths >= 2,
+    "ja4_proxy_collapse_multi_ua",
+    distinct_ja4_stacks >= 3 AND err_4xx >= 3 AND distinct_4xx_paths >= 2,
+    "ja4_client_stack_whiplash",
+    null
+  )
+| WHERE pattern IS NOT NULL
+| EVAL tier = "alert"
+| SORT err_4xx DESC, distinct_ja4_stacks DESC, distinct_ua_families DESC
+| LIMIT 100
+
+
+// ============================================================================
+// Q4. [TIER 2 HUNT — TLS-ONLY / NO HTTP VISIBILITY] Passive Encrypted JA4
+//     Stack Whiplash & Raw-IP (No-SNI `t13i`/`t12i`) TLS Hunting
+//     Use on passive network sensors (Zeek `ssl.log`, YAF NetFlow/IPFIX,
+//     Suricata TLS) where HTTPS encrypts HTTP `User-Agent` completely.
+//     Corroborates multi-stack whiplash (`>=3` normalized `(JA4_b, JA4_c)`
+//     stacks to one destination IP:port in 5m) or repeated raw-IP TLS (`t13i`/
+//     `t12i`) with bidirectional completed handshakes (`destination.bytes > 0`).
+// ============================================================================
+FROM logs-zeek.ssl-*, logs-network_traffic.flow-*, logs-suricata.eve-*, logs-netflow-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND destination.ip IS NOT NULL
+  AND tls.ja4 IS NOT NULL
+  AND NOT CIDR_MATCH(
+      TO_IP(source.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+      "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+    )
+| EVAL ja4_s = TO_LOWER(TRIM(TO_STRING(tls.ja4))),
+       ja4_stack = CASE(
+         LENGTH(ja4_s) == 36 AND SUBSTRING(ja4_s, 11, 1) == "_" AND SUBSTRING(ja4_s, 24, 1) == "_",
+         SUBSTRING(ja4_s, 12),
+         ja4_s
+       ),
+       is_raw_ip_tls = ja4_s LIKE "t13i*" OR ja4_s LIKE "t12i*",
+       rev_b = COALESCE(TO_LONG(destination.bytes), TO_LONG(0))
+| WHERE ja4_s != "" AND rev_b > 0
+| STATS
+    flows = COUNT(*),
+    distinct_ja4_stacks = COUNT_DISTINCT(ja4_stack),
+    raw_ip_tls_flows = COUNT(*) WHERE is_raw_ip_tls,
+    total_rev_kb = ROUND(SUM(rev_b) / 1024.0, 2),
+    ja4_list = VALUES(ja4_s),
+    snis = VALUES(tls.client.server_name),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.ip, destination.port, bucket = DATE_TRUNC(5 minutes, @timestamp)
+| EVAL pattern = CASE(
+    distinct_ja4_stacks >= 3 AND flows >= 6, "tls_only_ja4_stack_whiplash",
+    raw_ip_tls_flows >= 5 AND total_rev_kb >= 10.0, "tls_only_raw_ip_no_sni",
+    null
+  )
+| WHERE pattern IS NOT NULL
+| EVAL tier = "hunt"
+| SORT distinct_ja4_stacks DESC, raw_ip_tls_flows DESC, flows DESC
+| LIMIT 100

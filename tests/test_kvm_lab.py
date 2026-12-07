@@ -1880,6 +1880,60 @@ def test_gcp_cloud_audit_tri_cloud_and_bitrise_artex_ttps(tmp_path: Path) -> Non
     assert scan_telemetry_file(p_probe_ok) == []
 
 
+def test_kvm_benign_enterprise_replay_profiles_produce_zero_false_positives(tmp_path: Path) -> None:
+    """Enterprise benign replay profiles (CI runner, SPA web app, IT inventory) must stay isolated and emit 0 FPs."""
+    spec = importlib.util.spec_from_file_location("benign_replay", LAB_DIR / "benign_replay.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["benign_replay"] = mod
+    spec.loader.exec_module(mod)
+
+    # Hard subnet isolation check: refuse non-lab targets
+    mod._assert_isolated_lab_ip("192.168.250.20")
+    for bad_ip in ("8.8.8.8", "10.0.0.1", "127.0.0.1"):
+        with pytest.raises(SystemExit):
+            mod._assert_isolated_lab_ip(bad_ip)
+
+    # Every enterprise benign profile must produce realistic events and ZERO Stage-1 candidates
+    for mode in ("ci_runner", "spa_webapp", "it_inventory", "enterprise_all"):
+        events = mod.synthesize_benign_telemetry(mode)
+        assert len(events) >= 5, f"{mode} emitted too few telemetry events"
+        out = tmp_path / f"kvm_benign_{mode}.jsonl"
+        out.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+        cands = scan_telemetry_file(out)
+        assert cands == [], f"Benign KVM profile '{mode}' triggered unexpected FPs: {[(c.risk_score, c.reasons) for c in cands]}"
+
+    # CLI `--dump-jsonl` offline export works without requiring a running VM
+    cli_out = tmp_path / "cli_enterprise_all.jsonl"
+    res = subprocess.run(
+        [sys.executable, str(LAB_DIR / "benign_replay.py"), "--mode", "enterprise_all", "--dump-jsonl", str(cli_out)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert cli_out.is_file() and len(cli_out.read_text(encoding="utf-8").splitlines()) >= 20
+
+    # Regression: an actual HTTP 200 `.js.map` sourcemap harvest followed by API targeting MUST still fire
+    tp_map = tmp_path / "sourcemap_200_tp.jsonl"
+    tp_map.write_text(
+        "\n".join(
+            json.dumps(r)
+            for r in [
+                {"timestamp": "2026-12-07T16:00:00Z", "source_host": "198.51.100.77", "event_type": "http", "surface": "web_portal", "http_method": "GET", "http_path": "/assets/app.bundle.js.map", "status_code": 200},
+                {"timestamp": "2026-12-07T16:00:02Z", "source_host": "198.51.100.77", "event_type": "http", "surface": "web_portal", "http_method": "GET", "http_path": "/api/v1/admin/users", "status_code": 403},
+                {"timestamp": "2026-12-07T16:00:04Z", "source_host": "198.51.100.77", "event_type": "http", "surface": "web_portal", "http_method": "POST", "http_path": "/api/v1/admin/export", "status_code": 401},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    tp_cands = scan_telemetry_file(tp_map)
+    assert tp_cands and "spec_driven_api_targeting" in tp_cands[0].reasons
+
+
+
+
 
 
 

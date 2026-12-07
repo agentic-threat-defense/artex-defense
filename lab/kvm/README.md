@@ -22,7 +22,10 @@ curl -fL "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generi
 ./lab/kvm/lab-ctl.sh up /var/tmp/artex-kvm-lab/base/debian-12-genericcloud-amd64.qcow2
 
 # 4. Run 100% benign behavioral replay inside 192.168.250.0/24
-python3 ./lab/kvm/benign_replay.py --target 192.168.250.20 --mode sawtooth
+#    Modes: baseline, sawtooth, canary_spec, ci_runner, spa_webapp, it_inventory, enterprise_all
+python3 ./lab/kvm/benign_replay.py --target 192.168.250.20 --mode enterprise_all
+#    Optional offline synthetic JSONL export (zero network traffic, for CI/detector FP checks):
+python3 ./lab/kvm/benign_replay.py --mode enterprise_all --dump-jsonl quarantine/kvm_enterprise_benign.jsonl
 
 # 5. Optional: Run the 4-phase unscripted live-LLM falsification benchmark (requires local Ollama)
 #    Phase 1: Debian 12 auditd + sysadmin/browser baseline (0 FP)
