@@ -15,6 +15,7 @@ Supported formats (all strictly offline, zero network calls):
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import re
@@ -757,6 +758,133 @@ def _should_skip_suricata_eve_record(
     return False
 
 
+_WIN_EVENTDATA_RE = re.compile(
+    r'<Data\s+Name=["\']([^"\']+)["\']\s*>(.*?)</Data>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _extract_windows_event_data_map(record: dict[str, Any]) -> dict[str, str]:
+    """Extract Windows Security EventData fields from Sentinel XML or Elastic ECS `winlog.event_data`."""
+    out: dict[str, str] = {}
+    winlog = record.get("winlog")
+    if isinstance(winlog, dict) and isinstance(winlog.get("event_data"), dict):
+        for k, v in winlog["event_data"].items():
+            if v is not None:
+                out[str(k)] = str(v)
+    ed = record.get("EventData")
+    if isinstance(ed, dict):
+        for k, v in ed.items():
+            if v is not None:
+                out.setdefault(str(k), str(v))
+    elif isinstance(ed, str) and "<Data" in ed:
+        for m in _WIN_EVENTDATA_RE.finditer(ed):
+            out.setdefault(m.group(1).strip(), html.unescape(m.group(2)).strip())
+    return out
+
+
+def _normalize_windows_adcs_kerberos_record(record: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize Windows ADCS (4886/4887/4898/4899) & Kerberos PKINIT (4768) from Sentinel or Elastic ECS."""
+    winlog = record.get("winlog") if isinstance(record.get("winlog"), dict) else {}
+    eid_raw = record.get("EventID")
+    if eid_raw is None:
+        eid_raw = winlog.get("event_id")
+    if eid_raw is None and isinstance(record.get("event"), dict):
+        eid_raw = record["event"].get("code")
+    eid = str(eid_raw or "").strip()
+    if eid not in {"4886", "4887", "4898", "4899", "4768"}:
+        return None
+
+    ed_map = _extract_windows_event_data_map(record)
+    if not ed_map:
+        return None
+
+    ts_raw = (
+        record.get("TimeGenerated")
+        or record.get("@timestamp")
+        or record.get("timestamp")
+        or record.get("Timestamp")
+        or record.get("UtcTime")
+    )
+    if ts_raw is None:
+        return None
+    ts = parse_timestamp(ts_raw)
+
+    host_obj = record.get("host") if isinstance(record.get("host"), dict) else {}
+    computer = str(
+        record.get("Computer")
+        or winlog.get("computer_name")
+        or host_obj.get("name")
+        or record.get("source_host")
+        or "unknown"
+    ).strip()
+
+    if eid == "4768":
+        issuer = ed_map.get("CertIssuerName", "").strip()
+        if not issuer or issuer == "-":
+            return None
+        target_user = (
+            ed_map.get("TargetUserName")
+            or str(record.get("TargetAccount") or "")
+            or str(record.get("Account") or "")
+        ).strip()
+        cert_serial = ed_map.get("CertSerialNumber", "").strip()
+        cert_thumb = ed_map.get("CertThumbprint", "").strip()
+        client_ip = str(ed_map.get("IpAddress") or record.get("IpAddress") or "").strip()
+        return _make_event(
+            ts=ts,
+            source_host=computer,
+            actor=target_user or computer,
+            event_type="kerberos_pkinit",
+            surface="endpoint",
+            appliance="windows_kerberos",
+            dest_host=client_ip,
+            action="kerberos_4768_pkinit",
+            raw={
+                "event_id": "4768",
+                "pkinit_target_user": target_user,
+                "pkinit_cert_issuer": issuer,
+                "pkinit_cert_serial": cert_serial,
+                "pkinit_cert_thumbprint": cert_thumb,
+                "pkinit_client_ip": client_ip,
+                "pkinit_status": ed_map.get("Status", ""),
+            },
+        )
+
+    requester = ed_map.get("Requester", "").strip()
+    san = ed_map.get("SubjectAlternativeName", "").strip()
+    subject = ed_map.get("Subject", "").strip()
+    template = (
+        ed_map.get("CertificateTemplate")
+        or ed_map.get("TemplateInternalName")
+        or ""
+    ).strip()
+    serial = ed_map.get("SerialNumber", "").strip()
+    client_info = ed_map.get("RequestClientInfo", "").strip()
+    attributes = ed_map.get("Attributes", "").strip()
+    return _make_event(
+        ts=ts,
+        source_host=computer,
+        actor=requester or computer,
+        event_type="adcs_cert",
+        surface="endpoint",
+        appliance="windows_adcs",
+        dest_host=template,
+        action=f"adcs_{eid}",
+        raw={
+            "event_id": eid,
+            "adcs_requester": requester,
+            "adcs_san": san,
+            "adcs_subject": subject,
+            "adcs_template": template,
+            "adcs_serial": serial,
+            "adcs_client_info": client_info,
+            "adcs_attributes": attributes,
+            "adcs_disposition": ed_map.get("Disposition", ""),
+        },
+    )
+
+
 def _flatten_suricata_eve_record(
     record: dict[str, Any],
     *,
@@ -928,6 +1056,11 @@ def normalize_json_record(
     ):
         return _normalize_google_workspace_record(record)
 
+    # Detect Windows ADCS (4886/4887/4898/4899) & Kerberos PKINIT (4768) in Sentinel or Elastic ECS JSON
+    adcs_ev = _normalize_windows_adcs_kerberos_record(record)
+    if adcs_ev is not None:
+        return adcs_ev
+
     record, is_ipfix = _flatten_ipfix_record(record)
     record, is_suricata_eve = _flatten_suricata_eve_record(record, flow_bytes_by_id=flow_bytes_by_id)
 
@@ -947,6 +1080,7 @@ def normalize_json_record(
             "UtcTime",
             "time",
             "Timestamp",
+            "TimeGenerated",
             "flowStartMicroseconds",
             "flowStartMilliseconds",
             "flowStartSeconds",

@@ -1,5 +1,5 @@
 // ============================================================================
-// ARTEX / Autonomous Agentic Offensive Framework — Top-5 Durable ES|QL Detections
+// ARTEX / Autonomous Agentic Offensive Framework — Durable ES|QL Detections
 // Schema: 100% Generic Elastic Common Schema (ECS 8.x / 9.x)
 //
 // HOW TO USE THIS PACK (Elastic Discover ES|QL & Elastic Security ES|QL Rules):
@@ -27,7 +27,7 @@
 //    (OpenAPI/Swagger Spec Harvest + Multi-Class 4xx Error Calibration +
 //     Write 4xx->2xx Correction + IMDS SSRF — Survives Real Chromium/Playwright)
 // ============================================================================
-FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
+FROM logs-nginx.access-*, logs-apache.access-*, logs-iis.access-*, logs-azure.application_gateway-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND source.ip IS NOT NULL
   AND (url.path IS NOT NULL OR url.original IS NOT NULL)
@@ -88,7 +88,7 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 //     honey-routes. Do NOT use generic mass-scanner targets like `/.env` or
 //     `/wp-login.php` as high-severity production canaries.)
 // ============================================================================
-FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
+FROM logs-nginx.access-*, logs-apache.access-*, logs-iis.access-*, logs-azure.application_gateway-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 7 days
   AND source.ip IS NOT NULL
 | EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), "")),
@@ -166,7 +166,7 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
 //     and Tanium Comply CIS checks early.
 //     Uses Lucene-safe token boundaries so rsync/async/dotnet/misc do not FP.)
 // ============================================================================
-FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd-*
+FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-auditd.log-*
 | WHERE @timestamp >= NOW() - 24 hours
   AND process.command_line IS NOT NULL
 | EVAL proc_low = TO_LOWER(COALESCE(TO_STRING(process.name), "")),
@@ -292,4 +292,49 @@ FROM logs-aws.cloudtrail-*
      OR (distinct_services >= 5 AND distinct_actions >= 6 AND high_val_calls >= 1)
      OR (denied_actions >= 4 AND (userdata_or_ssm >= 1 OR distinct_services >= 3))
 | SORT cw_secret_hits DESC, raw_sigv4_hits DESC, offensive_sess_hits DESC, dryrun_hits DESC, distinct_services DESC, calls DESC
+| LIMIT 100
+
+
+// ============================================================================
+// 6. [WINDOWS ADCS / KERBEROS] ADCS ESC1 SAN-Mismatch Issuance (4886/4887) &
+//    Non-Machine Kerberos PKINIT TGT Abuse (4768)
+//    (Zero-IOC behavioral check: flags CA requests/issuances where the SAN
+//     Principal Name user differs from the Requester user, and surfaces
+//     non-machine 4768 PKINIT TGTs with CertSerialNumber for cross-host
+//     CA->DC correlation via winlog.event_data.SerialNumber == CertSerialNumber.)
+// ============================================================================
+FROM logs-system.security-*, logs-windows.security-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND TO_STRING(winlog.event_id) IN ("4886", "4887", "4768")
+| EVAL eid = TO_STRING(winlog.event_id),
+       req_raw = TO_LOWER(COALESCE(TO_STRING(winlog.event_data.Requester), "")),
+       req_user = MV_LAST(SPLIT(MV_FIRST(SPLIT(req_raw, "@")), "\\")),
+       san_raw = TO_LOWER(COALESCE(TO_STRING(winlog.event_data.SubjectAlternativeName), "")),
+       san_after = CASE(LOCATE(san_raw, "principal name=") > 0, SUBSTRING(san_raw, LOCATE(san_raw, "principal name=") + 15), ""),
+       san_token = MV_FIRST(SPLIT(REPLACE(REPLACE(REPLACE(TRIM(san_after), "\t", " "), "\n", " "), "\r", " "), " ")),
+       san_user = MV_FIRST(SPLIT(san_token, "@")),
+       cert_tpl = COALESCE(TO_STRING(winlog.event_data.CertificateTemplate), ""),
+       cert_serial = TO_LOWER(COALESCE(TO_STRING(winlog.event_data.SerialNumber), TO_STRING(winlog.event_data.CertSerialNumber), "")),
+       client_info = COALESCE(TO_STRING(winlog.event_data.RequestClientInfo), ""),
+       pkinit_issuer = COALESCE(TO_STRING(winlog.event_data.CertIssuerName), ""),
+       pkinit_target = TO_LOWER(COALESCE(TO_STRING(winlog.event_data.TargetUserName), "")),
+       is_esc1_san_mismatch = eid IN ("4886", "4887")
+           AND req_user != ""
+           AND san_user != ""
+           AND req_user != san_user,
+       is_user_pkinit = eid == "4768"
+           AND pkinit_issuer != ""
+           AND pkinit_issuer != "-"
+           AND pkinit_target != ""
+           AND NOT pkinit_target LIKE "*$"
+| WHERE is_esc1_san_mismatch OR is_user_pkinit
+| EVAL signal_type = CASE(is_esc1_san_mismatch, "ADCS_ESC1_SAN_MISMATCH", "KERBEROS_USER_PKINIT")
+| STATS
+    hits = COUNT(*),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp),
+    templates = VALUES(cert_tpl),
+    serials = VALUES(cert_serial)
+  BY signal_type, host.name, req_raw, san_token, pkinit_target
+| SORT signal_type ASC, last_seen DESC
 | LIMIT 100

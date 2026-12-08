@@ -198,23 +198,24 @@ FROM logs-okta.system-*, logs-azure.signinlogs-*, logs-google_workspace.login-*
 //       B4 with a daily Elasticsearch Transform rollup (`destination.domain`,
 //       `source.ip`, `day_bucket`) instead of scanning 30d of raw flows ad hoc.
 // ============================================================================
-FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
+FROM logs-nginx.access-*, logs-apache.access-*, logs-iis.access-*, logs-azure.application_gateway-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 30 days
   AND source.ip IS NOT NULL
-  AND destination.domain IS NOT NULL
   AND http.response.status_code IS NOT NULL
-| EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
+| EVAL vhost = TO_LOWER(COALESCE(TO_STRING(destination.domain), TO_STRING(url.domain), "")),
+       path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
        path_low = MV_FIRST(SPLIT(path_raw, "?")),
        status_num = TO_INTEGER(http.response.status_code),
        day_bucket = DATE_TRUNC(1 day, @timestamp),
        is_recent_ev = @timestamp >= NOW() - 24 hours
-| WHERE status_num >= 400 AND status_num < 500
+| WHERE vhost != ""
+  AND status_num >= 400 AND status_num < 500
   AND NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
 | STATS
     day_4xx = COUNT(*),
     day_paths = COUNT_DISTINCT(path_low),
     day_4xx_codes = COUNT_DISTINCT(status_num)
-  BY destination.domain, source.ip, is_recent_ev, day_bucket
+  BY vhost, source.ip, is_recent_ev, day_bucket
 | STATS
     baseline_days = COUNT(*) WHERE NOT is_recent_ev,
     baseline_avg_4xx_raw = AVG(day_4xx) WHERE NOT is_recent_ev,
@@ -222,7 +223,7 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
     recent_4xx_raw = SUM(day_4xx) WHERE is_recent_ev,
     recent_paths_raw = MAX(day_paths) WHERE is_recent_ev,
     recent_4xx_codes_raw = MAX(day_4xx_codes) WHERE is_recent_ev
-  BY destination.domain, source.ip
+  BY vhost, source.ip
 | EVAL baseline_avg_4xx = ROUND(COALESCE(baseline_avg_4xx_raw, 0.0), 2),
        baseline_max_paths = COALESCE(baseline_max_paths_raw, TO_LONG(0)),
        recent_4xx = COALESCE(recent_4xx_raw, TO_LONG(0)),

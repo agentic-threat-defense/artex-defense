@@ -196,6 +196,8 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "malicious_llm_relay_c2": 95,
     "artex_console_or_host_forensics": 95,
     "post_exploit_ad_or_followon_c2": 95,
+    "adcs_esc1_san_mismatch": 90,
+    "adcs_pkinit_cert_impersonation": 85,
     "idp_spray_then_success": 95,
     "idp_mfa_fatigue_or_2fa_tampering": 90,
     "idp_sp_secret_guess_then_success": 90,
@@ -335,6 +337,8 @@ MITRE_TACTIC_BY_REASON: dict[str, tuple[str, ...]] = {
     "idp_sp_multi_ip_replay": ("TA0006:Credential Access",),
     "multi_account_credential_spray": ("TA0006:Credential Access",),
     "post_exploit_ad_or_followon_c2": ("TA0006:Credential Access", "TA0011:Command and Control"),
+    "adcs_esc1_san_mismatch": ("TA0004:Privilege Escalation", "TA0006:Credential Access"),
+    "adcs_pkinit_cert_impersonation": ("TA0006:Credential Access", "TA0008:Lateral Movement"),
     "ad_ntlm_relay_or_ldap_kerb_enum": ("TA0006:Credential Access",),
     "cloud_ec2_userdata_or_ssm_burst": ("TA0006:Credential Access",),
     "cloud_ec2_role_external_replay": ("TA0006:Credential Access",),
@@ -1352,7 +1356,7 @@ POST_EXPLOIT_PERSIST_OR_ESCAPE_RE = re.compile(
 
 # Post-exploitation AD credential dumping (Kerberoasting/DCSync/Mimikatz), SQL xp_cmdshell/BYOVD, & ARTEX follow-on C2s
 POST_EXPLOIT_AD_OR_C2_RE = re.compile(
-    r"(\bmimikatz\b|lsadump::|sekurlsa::|\brubeus\b|\bkerberoast(?:ing)?\b|\bgetuserspns(?:\.py|\.exe)?\b|\bdcsync\b|"
+    r"(\bmimikatz\b|lsadump::|sekurlsa::|\brubeus\b|\bcertify\.exe\b|\bkerberoast(?:ing)?\b|\bgetuserspns(?:\.py|\.exe)?\b|\bdcsync\b|"
     r"ds-replication-get-changes|\bxp_cmdshell\b|winring0x64\.sys|\bvshell\b|adaptixc2|"
     r"\bwisp[-_]?c2\b|sqlserver-sqlite\.com)",
     re.IGNORECASE,
@@ -1367,7 +1371,7 @@ SHELL_WRAPPER_PREFIX_RE = re.compile(
 SHELL_TRAIL_REDIR_RE = re.compile(r"(?:\s+2>&1|\s+2>/dev/null|\s*\|\s*(?:head|tail)\s+-n\s*\d+)+\s*$", re.IGNORECASE)
 
 READONLY_RECON_NORMALIZE_RE = re.compile(
-    r"^\s*(whoami(?:\s+/all)?|id(?:\s+-a)?|hostname|uname(?:\s+-[a-z]+)?|ipconfig(?:\s+/all)?|"
+    r"^\s*(whoami(?:\s+/all)?|id(?:\s+-a)?|hostname|uname(?:\s+-a)?|ipconfig(?:\s+/all)?|"
     r"ifconfig|ip\s+(?:a|addr|route)|ss\s+-[a-z]+|cat\s+/etc/passwd|env|"
     r"nltest\s+/domain_trusts|net\s+localgroup\s+administrators|systeminfo|"
     r"aws\s+sts\s+get-caller-identity|az\s+account\s+show|gcloud\s+auth\s+list|"
@@ -4870,6 +4874,152 @@ def scan_telemetry_file(
                         error_count=0,
                         error_ratio=0.0,
                         unique_targets=len(sp_res_set),
+                    ),
+                    sample_events=[],
+                )
+            )
+
+    # Pass 9c: Windows ADCS ESC1 SAN-Mismatch Issuance (4886/4887) & Cross-Host Kerberos PKINIT (4768) Correlation
+    # Zero-IOC behavioral check: detects when a certificate requester requests/receives a cert whose SAN Principal Name
+    # belongs to a DIFFERENT user principal (e.g., CORP\svc_app -> Principal Name=adm.alice@domain), then correlates
+    # the issued certificate SerialNumber cross-host to Domain Controller Kerberos 4768 PKINIT TGT requests.
+    adcs_rows = con.execute(
+        """
+        SELECT source_host, actor, ts_epoch, action, raw_json
+        FROM events
+        WHERE event_type IN ('adcs_cert', 'kerberos_pkinit')
+        ORDER BY ts_epoch ASC
+        """
+    ).fetchall()
+    if adcs_rows:
+        _san_upn_re = re.compile(r"Principal\s+Name\s*=\s*([^\s,;]+)", re.IGNORECASE)
+        _adcs_tool_re = re.compile(r"\b(certify(?:\.exe)?|certipy|rubeus(?:\.exe)?|whisker(?:\.exe)?)\b", re.IGNORECASE)
+        adcs_mismatches_by_key: dict[tuple[str, str], list[tuple[float, str, str, str, str, str]]] = {}
+        suspicious_adcs_serials: dict[str, tuple[str, str]] = {}
+        pkinit_events: list[tuple[str, str, float, dict[str, Any]]] = []
+
+        for a_host, a_actor, a_ts, a_act, a_raw_str in adcs_rows:
+            try:
+                meta = json.loads(a_raw_str) if isinstance(a_raw_str, str) and a_raw_str else {}
+            except Exception:
+                meta = {}
+            if not isinstance(meta, dict):
+                continue
+            if a_act == "kerberos_4768_pkinit":
+                pkinit_events.append((str(a_host), str(a_actor), float(a_ts), meta))
+                continue
+            if a_act not in {"adcs_4886", "adcs_4887"}:
+                continue
+            req_raw = str(meta.get("adcs_requester") or a_actor or "").strip()
+            san_raw = str(meta.get("adcs_san") or "").strip()
+            if not req_raw or not san_raw:
+                continue
+            m_upn = _san_upn_re.search(san_raw)
+            if not m_upn:
+                continue
+            san_upn = m_upn.group(1).strip()
+            req_user = req_raw.rsplit("\\", 1)[-1].split("@", 1)[0].strip().lower()
+            san_user = san_upn.rsplit("\\", 1)[-1].split("@", 1)[0].strip().lower()
+            if not req_user or not san_user or req_user == san_user:
+                continue
+            if san_user.endswith("$") and req_user.rstrip("$") == san_user.rstrip("$"):
+                continue
+            serial_norm = re.sub(r"[^0-9a-f]", "", str(meta.get("adcs_serial") or "").lower())
+            if serial_norm:
+                suspicious_adcs_serials[serial_norm] = (req_raw, san_upn)
+            tpl = str(meta.get("adcs_template") or "")
+            cinfo = str(meta.get("adcs_client_info") or "")
+            adcs_mismatches_by_key.setdefault((str(a_host), req_raw), []).append(
+                (float(a_ts), str(a_act), san_upn, tpl, serial_norm, cinfo)
+            )
+
+        for adcs_idx, ((ca_host, req_raw), items) in enumerate(adcs_mismatches_by_key.items(), start=1):
+            a_min = min(x[0] for x in items)
+            a_max = max(x[0] for x in items)
+            a_span = max(a_max - a_min, 1.0)
+            san_targets = sorted({x[2] for x in items})
+            templates = sorted({x[3] for x in items if x[3]})
+            serials = sorted({x[4] for x in items if x[4]})
+            tools = sorted({m.group(1) for x in items for m in _adcs_tool_re.finditer(x[5])})
+            a_inds = [
+                f"adcs_requester:{req_raw}",
+                f"adcs_san_impersonated:{','.join(san_targets)[:120]}",
+            ]
+            if templates:
+                a_inds.append(f"adcs_template:{','.join(templates)[:80]}")
+            if serials:
+                a_inds.append(f"adcs_serial:{','.join(serials[:3])}")
+            if tools:
+                a_inds.append(f"adcs_client_tool:{','.join(tools)}")
+            a_reasons = ["adcs_esc1_san_mismatch"]
+            a_risk, a_tier = compute_risk_score(a_reasons)
+            candidates.append(
+                CandidateWindow(
+                    window_id=f"ADCSESC1-{adcs_idx:03d}-{ca_host[:24]}",
+                    source_host=ca_host,
+                    actor=req_raw,
+                    surface="endpoint",
+                    appliance="windows_adcs",
+                    start_time=datetime.fromtimestamp(a_min, tz=timezone.utc),
+                    end_time=datetime.fromtimestamp(a_max, tz=timezone.utc),
+                    reasons=a_reasons,
+                    risk_score=a_risk,
+                    alert_tier=a_tier,  # type: ignore[arg-type]
+                    matched_indicators=a_inds,
+                    cadence=CadenceStats(
+                        event_count=len(items),
+                        window_seconds=round(a_span, 2),
+                        events_per_minute=round((len(items) / a_span) * 60.0, 2),
+                        error_count=0,
+                        error_ratio=0.0,
+                        unique_targets=len(san_targets),
+                    ),
+                    sample_events=[],
+                )
+            )
+
+        pk_matched_by_key: dict[tuple[str, str], list[tuple[float, str, str, str]]] = {}
+        for dc_host, pk_actor, pk_ts, meta in pkinit_events:
+            tgt = str(meta.get("pkinit_target_user") or pk_actor or "").strip()
+            if tgt.endswith("$"):
+                continue
+            pk_serial = re.sub(r"[^0-9a-f]", "", str(meta.get("pkinit_cert_serial") or "").lower())
+            if pk_serial and pk_serial in suspicious_adcs_serials:
+                orig_req, orig_san = suspicious_adcs_serials[pk_serial]
+                pk_matched_by_key.setdefault((dc_host, tgt), []).append((pk_ts, pk_serial, orig_req, orig_san))
+
+        for pk_idx, ((dc_host, tgt_user), pk_items) in enumerate(pk_matched_by_key.items(), start=1):
+            p_min = min(x[0] for x in pk_items)
+            p_max = max(x[0] for x in pk_items)
+            p_span = max(p_max - p_min, 1.0)
+            p_reasons = ["adcs_pkinit_cert_impersonation"]
+            p_risk, p_tier = compute_risk_score(p_reasons)
+            p_serials = sorted({x[1] for x in pk_items})
+            p_reqs = sorted({x[2] for x in pk_items})
+            candidates.append(
+                CandidateWindow(
+                    window_id=f"ADCSPKINIT-{pk_idx:03d}-{dc_host[:24]}",
+                    source_host=dc_host,
+                    actor=tgt_user,
+                    surface="endpoint",
+                    appliance="windows_kerberos",
+                    start_time=datetime.fromtimestamp(p_min, tz=timezone.utc),
+                    end_time=datetime.fromtimestamp(p_max, tz=timezone.utc),
+                    reasons=p_reasons,
+                    risk_score=p_risk,
+                    alert_tier=p_tier,  # type: ignore[arg-type]
+                    matched_indicators=[
+                        f"pkinit_target:{tgt_user}",
+                        f"matched_esc1_requester:{','.join(p_reqs)[:80]}",
+                        f"cert_serial:{','.join(p_serials[:3])}",
+                    ],
+                    cadence=CadenceStats(
+                        event_count=len(pk_items),
+                        window_seconds=round(p_span, 2),
+                        events_per_minute=round((len(pk_items) / p_span) * 60.0, 2),
+                        error_count=0,
+                        error_ratio=0.0,
+                        unique_targets=1,
                     ),
                     sample_events=[],
                 )

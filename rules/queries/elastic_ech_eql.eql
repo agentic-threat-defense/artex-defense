@@ -20,7 +20,7 @@
 any where
   file.path : ("*\\ProgramData\\artx5v\\*", "*ScopeWeaver*", "*AntiFox*", "*Pojun*", "*FORANG*", "*sco-fix2*", "*artex_config.json*", "*artex.yaml*", "*xcai-effort-shim.py*", "*ArtexProbe*", "*artex-probe-*", "*graphics-hook-filter64.dll*", "*graphics-hook_config.bin*", "*/tasks/*/i*/cmd-output/*") or
   dll.name : ("graphics-hook-filter64.dll") or
-  process.command_line : ("*tomicdd/artex*", "*congdonglinux/artex*", "*chisel*client*", "*R:*socks*", "*proxychains*", "*ntlmrelayx*", "*smbserver.py*", "*secretsdump*", "*petitpotam*", "*certipy*", "*ldapdomaindump*", "*evil-winrm*", "*netexec*", "*lsadump::*", "*sekurlsa::*", "*AdaptixC2*", "*wisp-c2*", "*ligolo-agent*", "*CyberStrikeAI*", "*/Responder/Responder.py*", "*\\Responder\\Responder.py*", "*/Coercer/coercer.py*", "*\\Coercer\\coercer.py*") or
+  process.command_line : ("*tomicdd/artex*", "*congdonglinux/artex*", "*chisel*client*", "*R:*socks*", "*proxychains*", "*ntlmrelayx*", "*smbserver.py*", "*secretsdump*", "*petitpotam*", "*certipy*", "*certify.exe*", "*rubeus*", "*ldapdomaindump*", "*evil-winrm*", "*netexec*", "*lsadump::*", "*sekurlsa::*", "*AdaptixC2*", "*wisp-c2*", "*ligolo-agent*", "*CyberStrikeAI*", "*/Responder/Responder.py*", "*\\Responder\\Responder.py*", "*/Coercer/coercer.py*", "*\\Coercer\\coercer.py*") or
   url.original : ("*/Inform/logger/*", "*?artex=*", "*&artex=*") or
   url.full : ("*/Inform/logger/*", "*?artex=*", "*&artex=*") or
   url.original regex~ ".*/_i[0-9]{2,6}_probe.*" or
