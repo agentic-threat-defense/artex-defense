@@ -55,7 +55,7 @@ HONEST_AUTO_UA_RE = re.compile(
 )
 URL_SCHEME_RE = re.compile(r"\bhttps?://", re.IGNORECASE)
 IPV4_EMBED_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
-IPV6_EMBED_RE = re.compile(r"(?<![A-Fa-f0-9:])(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{0,4}(?![A-Fa-f0-9:])")
+IPV6_EMBED_RE = re.compile(r"(?<![A-Fa-f0-9:])(?:[A-Fa-f0-9]{0,4}:){2,7}[A-Fa-f0-9]{0,4}(?![A-Fa-f0-9:])")
 
 # Supplemental well-known browser JA4_b cipher-suite markers (enrichment only)
 KNOWN_BROWSER_JA4_B: dict[str, str] = {

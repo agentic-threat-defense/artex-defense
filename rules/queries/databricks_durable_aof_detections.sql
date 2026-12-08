@@ -31,9 +31,9 @@ SELECT
 FROM security.web_http_logs
 WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
   AND (
-    LOWER(uri_path) RLIKE '^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup)(/|$)'
+    LOWER(uri_path) RLIKE '^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup|notexist-xyz)(/|$)'
     OR LOWER(CONCAT_WS(' ', COALESCE(uri_path, ''), COALESCE(query_string, ''), COALESCE(user_agent, ''))) RLIKE
-      '(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|(?<![a-z0-9])i[0-9]{2,8}canary|artex\\.ops@|artex[-_]i[0-9]{2,8}\\b|artex_write_probe|artex_persist_ok)'
+      '(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|(?<![a-z0-9])i[0-9]{2,8}canary|artex\\.ops@|artex[-_]i[0-9]{2,8}\\b|artex_write_probe|artex_persist_ok|latest(/|%2f)meta-data|latest(/|%2f)api(/|%2f)token|(/|%2f)28520391(66|70))'
   )
 GROUP BY src_ip, dest_host
 ORDER BY hit_count DESC;

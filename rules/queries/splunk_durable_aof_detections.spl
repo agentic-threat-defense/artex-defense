@@ -19,8 +19,8 @@
 #    never return active prompt-injection or hack-back payloads).
 # ------------------------------------------------------------------------------
 index=web OR index=proxy OR index=waf
-| where match(uri_path, "(?i)^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup)(/|$)")
-   OR match(_raw, "(?i)(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i\\d{1,8}|zz-i\\d{2,8}-|(?<![a-z0-9])i\\d{2,8}canary|artex\\.ops@|artex[-_]i\\d{2,8}\\b|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK)")
+| where match(uri_path, "(?i)^/(api/v1/internal/credential-export|admin/debug-token-dump|internal/sso-key-backup|notexist-xyz)(/|$)")
+   OR match(_raw, "(?i)(zz_no_such_user_|zzq\\.nonexistent|precheck\\.not-a-user|zzbus_i\\d{1,8}|zz-i\\d{2,8}-|(?<![a-z0-9])i\\d{2,8}canary|artex\\.ops@|artex[-_]i\\d{2,8}\\b|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|latest(?:/|%2f)meta-data|latest(?:/|%2f)api(?:/|%2f)token|(?:/|%2f)28520391(?:66|70))")
 | eval dest_host=coalesce(dest_host, http_host, dest, host, "unknown")
 | stats count min(_time) as first_seen max(_time) as last_seen
         values(uri_path) as canary_paths values(http_user_agent) as uas

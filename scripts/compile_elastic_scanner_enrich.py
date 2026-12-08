@@ -275,7 +275,9 @@ def compile_enrich_bundle(
                 }
         feed_stats.append({"list": list_name, "org": org, "category": category, "version": ver, "cidrs": added})
 
-    if extra_cidrs is not None and extra_cidrs.is_file():
+    if extra_cidrs is not None:
+        if not extra_cidrs.is_file():
+            raise FileNotFoundError(f"--extra-cidrs file not found: {extra_cidrs}")
         for line in extra_cidrs.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):

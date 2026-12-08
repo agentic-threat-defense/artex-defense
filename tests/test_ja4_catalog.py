@@ -137,7 +137,7 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     (nginx_dir / "access.log").write_text(
         "\n".join(
             [
-                f'{impersonator_ip} - - [07/Dec/2026:12:00:01 +0000] "GET /admin HTTP/1.1" 403 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 `id` 192.0.2.55 https://evil.example/ref"',
+                f'{impersonator_ip} - - [07/Dec/2026:12:00:01 +0000] "GET /admin HTTP/1.1" 403 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 `id` 192.0.2.55 2001:db8::5 https://evil.example/ref"',
                 f'{impersonator_ip} - - [07/Dec/2026:12:00:02 +0000] "GET /debug HTTP/1.1" 404 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"',
             ]
         )
@@ -160,8 +160,8 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     raw_json_text = out_json.read_text(encoding="utf-8")
     raw_md_text = out_md.read_text(encoding="utf-8")
 
-    # Hard OpSec/anonymization invariant: ZERO raw source, target, or UA-embedded IPs in exported catalog
-    for forbidden_ip in (impersonator_ip, sweeper_ip, target_ip, "192.0.2.55"):
+    # Hard OpSec/anonymization invariant: ZERO raw source, target, or UA-embedded IPv4/IPv6 in exported catalog
+    for forbidden_ip in (impersonator_ip, sweeper_ip, target_ip, "192.0.2.55", "2001:db8::5"):
         assert forbidden_ip not in raw_json_text, f"Raw IP {forbidden_ip} leaked into JSON catalog!"
         assert forbidden_ip not in raw_md_text, f"Raw IP {forbidden_ip} leaked into Markdown catalog!"
 

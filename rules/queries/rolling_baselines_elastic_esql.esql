@@ -193,6 +193,10 @@ FROM logs-okta.system-*, logs-azure.signinlogs-*, logs-google_workspace.login-*
 //     - Automatically absorbs chronically noisy legacy web apps / endpoints
 //       while alerting when a source IP triggers a sudden non-asset 4xx and
 //       distinct-path surge far above that specific vhost's 29d daily baseline.
+//     - HIGH-VOLUME CLUSTER NOTE: While B1-B3 (CloudTrail/IdP) run cleanly over
+//       30d raw logs, for high-volume HTTP/YAF clusters (>1M events/min) back
+//       B4 with a daily Elasticsearch Transform rollup (`destination.domain`,
+//       `source.ip`, `day_bucket`) instead of scanning 30d of raw flows ad hoc.
 // ============================================================================
 FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
 | WHERE @timestamp >= NOW() - 30 days

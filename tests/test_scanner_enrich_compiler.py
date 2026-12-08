@@ -106,3 +106,11 @@ def test_scanner_enrich_rejects_unsafe_index_or_policy_names(tmp_path: Path) -> 
             mod.compile_enrich_bundle(out_dir=tmp_path / "x", policy_name=bad, offline_dir=tmp_path)
         with pytest.raises(ValueError):
             mod.compile_enrich_bundle(out_dir=tmp_path / "x", index_name=bad, offline_dir=tmp_path)
+
+    # Explicitly passed nonexistent `--extra-cidrs` must fail loudly instead of silently skipping
+    with pytest.raises(FileNotFoundError):
+        mod.compile_enrich_bundle(
+            out_dir=tmp_path / "missing_extra",
+            offline_dir=tmp_path,
+            extra_cidrs=tmp_path / "does_not_exist.csv",
+        )

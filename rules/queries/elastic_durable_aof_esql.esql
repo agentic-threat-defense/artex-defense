@@ -109,7 +109,7 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-zeek.http-*, logs-proxy-*
     OR full_low LIKE "*precheck.not-a-user*"
     OR full_low LIKE "*artex_write_probe*"
     OR full_low LIKE "*artex_persist_ok*"
-    OR full_low RLIKE ".*(/inform/logger/|/function/(tasks|findings|traffic|workspace)|/_i[0-9]{2,6}_probe|/i[0-9]{2,6}\\-probe).*"
+    OR full_low RLIKE ".*(/inform/logger/|/function/(tasks|findings|traffic|workspace)|/_i[0-9]{2,6}_probe|/i[0-9]{2,6}\\-probe|/notexist\\-xyz([/\\?&#].*)?).*"
     OR ua_low RLIKE ".*(norma/[0-9]|norma\\-agent|artex\\-(enrich|readonly|worker|audit|pentest|auth\\-pentest|verify|spawn|selfupdate|agent|judge)|artex/[01]\\.[0-9]|artexprobe|scopeweaver|cyberstrikeai|hexstrike|llmleak\\-redteam/|authorized\\-(exposure\\-audit|security\\-research)).*"
 | STATS
     hits = COUNT(*),
