@@ -1,0 +1,260 @@
+// ============================================================================
+// ARTEX / Autonomous Agentic Offensive Framework — Zero-IOC Encrypted &
+// Passive-Flow ES|QL Hunt Pack (100% Generic Elastic Common Schema 8.x / 9.x)
+//
+// WHY PASSIVE FLOW MATTERS:
+//   Public Censys ARC tracking (https://aof.censys.com/) shows thousands of
+//   exposed AOF consoles churning daily (AntiFox median host life = 0 days,
+//   PentAGI = 2 days, ARTEX = 16 days). Static IP blocklists decay in hours,
+//   and TLS 1.3 conceals payloads without SSL interception.
+//   These 4 join-free ES|QL queries operate purely on network flow metadata
+//   (Zeek conn/ssl, YAF/IPFIX, Firewall/NetFlow, optional WAF ingress) with
+//   ZERO SSL decryption and ZERO static IOCs:
+//     P1. Bi-Directional Perimeter Flip (Inbound Prober -> Outbound Callback)
+//     P2. Raw-IP TLS Fatal Alert (5-16B, no SNI) -> SNI Retry to Same Ext IP
+//     P3. Multi-Host Sudden Fan-In to First-Seen Rare External IP (30d Rolling)
+//     P4. Encrypted Growing-Context ("Sawtooth") Outbound TLS Turn Pattern
+//
+// HOW TO USE IN ELASTIC DISCOVER / ELASTIC SECURITY RULES:
+//   - Keep your Data View's auto-generated `FROM ...` line and paste starting
+//     at `| WHERE ...` below.
+//   - Optional Scanner Enrichment: add `| ENRICH artex-scanner-cidr-policy ON
+//     ext_ip WITH scanner_org` (built via `scripts/compile_elastic_scanner_enrich.py`)
+//     to auto-tag known research/security scanners vs. unlisted threat actors.
+// ============================================================================
+
+
+// ============================================================================
+// P1. [PASSIVE FLOW] Bi-Directional Perimeter Flip
+//     ("Inbound External Prober Becomes Outbound Server Callback Target")
+//     - Zero-IOC, Zero-Decryption, Join-Free ES|QL.
+//     - Correlates any external IP that hits inbound perimeter/WAF/DMZ flows
+//       AND subsequently receives an outbound bidirectional TCP connection
+//       (destination.bytes > 0) initiated by an internal host.
+//     - Survives 0-day burn-and-churn AOF/AntiFox VPS IPs; excludes DNS/NTP/
+//       SMTP/BGP/WHOIS ports and RFC1918/CGNAT/link-local addresses.
+//     - TUNING NOTE: Exclude your organization's own public NAT/WAF VIP IPs
+//       (e.g., `AND NOT ext_ip IN ("<your_public_vip>")`) so internal servers
+//       calling their own public frontend VIP do not trigger self-callbacks.
+// ============================================================================
+FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*, logs-azure.application_gateway-*, logs-nginx.access-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+| EVAL src_is_priv = CIDR_MATCH(
+           TO_IP(source.ip),
+           "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+           "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+       ),
+       dst_is_priv = destination.ip IS NOT NULL AND CIDR_MATCH(
+           TO_IP(destination.ip),
+           "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+           "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+       ),
+       proto_low = TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")),
+       dport_str = COALESCE(TO_STRING(destination.port), ""),
+       rev_bytes = COALESCE(TO_LONG(destination.bytes), TO_LONG(0)),
+       status_num = COALESCE(TO_INTEGER(http.response.status_code), 0),
+       is_inbound = NOT src_is_priv AND (dst_is_priv OR http.response.status_code IS NOT NULL),
+       is_outbound = src_is_priv
+                 AND destination.ip IS NOT NULL
+                 AND NOT dst_is_priv
+                 AND proto_low IN ("tcp", "6")
+                 AND rev_bytes > 0
+                 AND NOT dport_str IN ("53", "123", "25", "179", "43"),
+       ext_ip = CASE(is_inbound, TO_STRING(source.ip), is_outbound, TO_STRING(destination.ip), null),
+       int_host = CASE(is_outbound, TO_STRING(source.ip), null),
+       out_sni = CASE(is_outbound, COALESCE(TO_STRING(tls.client.server_name), ""), null)
+| WHERE ext_ip IS NOT NULL
+| STATS
+    in_events = COUNT(*) WHERE is_inbound,
+    in_4xx = COUNT(*) WHERE is_inbound AND status_num >= 400 AND status_num < 500,
+    out_flows = COUNT(*) WHERE is_outbound,
+    out_internal_hosts = COUNT_DISTINCT(int_host) WHERE is_outbound,
+    out_bytes_sent = SUM(COALESCE(TO_LONG(source.bytes), TO_LONG(0))) WHERE is_outbound,
+    out_bytes_recv = SUM(rev_bytes) WHERE is_outbound,
+    first_in = MIN(@timestamp) WHERE is_inbound,
+    last_out = MAX(@timestamp) WHERE is_outbound,
+    sample_internal_hosts = VALUES(int_host) WHERE is_outbound,
+    out_ports = VALUES(dport_str) WHERE is_outbound,
+    out_snis = VALUES(out_sni) WHERE is_outbound AND out_sni != ""
+  BY ext_ip
+| WHERE in_events >= 5
+  AND out_flows >= 1
+  AND last_out >= first_in
+| EVAL detection = "zero_ioc_bidirectional_perimeter_flip"
+| SORT out_internal_hosts DESC, out_flows DESC, in_4xx DESC
+| LIMIT 100
+
+
+// ============================================================================
+// P2. [ENCRYPTED TLS] Raw-IP TLS Fatal Alert (5-16B, No SNI) -> Immediate
+//     Domain-SNI TLS Retry to the Same External IP
+//     - Catches automated curl/agent staging fallbacks where a compromised host
+//       first hits `https://<raw-ip>` (receiving a 7-byte TLS fatal alert),
+//       then retries with an SNI domain (`https://<staging-host>`) resolving to
+//       the exact same external IP within a 60-minute window.
+//     - 100% encrypted-flow metadata; zero payload inspection required.
+// ============================================================================
+FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND destination.ip IS NOT NULL
+  AND TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")) IN ("tcp", "6")
+  AND TO_STRING(destination.port) IN ("443", "8443", "9443")
+  AND CIDR_MATCH(
+      TO_IP(source.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+    )
+  AND NOT CIDR_MATCH(
+      TO_IP(destination.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+      "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+    )
+| EVAL sni = TO_LOWER(COALESCE(TO_STRING(tls.client.server_name), "")),
+       fwd_b = COALESCE(TO_LONG(source.bytes), TO_LONG(0)),
+       rev_b = COALESCE(TO_LONG(destination.bytes), TO_LONG(0)),
+       is_raw_tls_alert = sni == "" AND fwd_b >= 100 AND rev_b >= 5 AND rev_b <= 16,
+       is_sni_tls_ok = sni != "" AND rev_b >= 500
+| WHERE is_raw_tls_alert OR is_sni_tls_ok
+| STATS
+    raw_alert_flows = COUNT(*) WHERE is_raw_tls_alert,
+    sni_ok_flows = COUNT(*) WHERE is_sni_tls_ok,
+    snis = VALUES(sni) WHERE is_sni_tls_ok,
+    sni_bytes_in = SUM(rev_b) WHERE is_sni_tls_ok,
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.ip, bucket = DATE_TRUNC(1 hour, @timestamp)
+| WHERE raw_alert_flows >= 1 AND sni_ok_flows >= 1
+| EVAL detection = "zero_ioc_raw_ip_tls_alert_then_sni_retry"
+| SORT sni_ok_flows DESC, raw_alert_flows DESC
+| LIMIT 100
+
+
+// ============================================================================
+// P3. [PASSIVE FLOW / 30d ROLLING] Multi-Host Sudden Fan-In to a First-Seen
+//     Rare External IP (Zero Static Allowlists)
+//     - Automatically absorbs every established cloud/CDN/SaaS/telemetry IP
+//       via 29-day rolling history (`baseline_days > 0`).
+//     - Alerts when >= 2 distinct internal hosts suddenly initiate outbound
+//       bidirectional TCP flows to a brand-new external IP (`baseline_days == 0`)
+//       with short/medium staging or C2 payloads (excludes bulk OS/CDN >50MB).
+//     - HIGH-VOLUME CLUSTER NOTE: On multi-million-flows/min clusters, back
+//       this query with a daily Elasticsearch Transform rollup on
+//       `(destination.ip, day_bucket)` to avoid scanning 30d of raw flows ad hoc.
+// ============================================================================
+FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
+| WHERE @timestamp >= NOW() - 30 days
+  AND source.ip IS NOT NULL
+  AND destination.ip IS NOT NULL
+  AND TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")) IN ("tcp", "6")
+  AND TO_LONG(COALESCE(destination.bytes, TO_LONG(0))) > 0
+  AND NOT TO_STRING(destination.port) IN ("53", "123", "25", "179", "43")
+  AND CIDR_MATCH(
+      TO_IP(source.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+    )
+  AND NOT CIDR_MATCH(
+      TO_IP(destination.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+      "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+    )
+| EVAL day_bucket = DATE_TRUNC(1 day, @timestamp),
+       is_recent_ev = @timestamp >= NOW() - 24 hours,
+       sni = TO_LOWER(COALESCE(TO_STRING(tls.client.server_name), "")),
+       fwd_b = COALESCE(TO_LONG(source.bytes), TO_LONG(0)),
+       rev_b = COALESCE(TO_LONG(destination.bytes), TO_LONG(0))
+| STATS
+    day_flows = COUNT(*),
+    day_hosts = COUNT_DISTINCT(source.ip),
+    day_fwd_bytes = SUM(fwd_b),
+    day_rev_bytes = SUM(rev_b),
+    day_snis = VALUES(sni)
+  BY destination.ip, is_recent_ev, day_bucket
+| STATS
+    baseline_days = COUNT(*) WHERE NOT is_recent_ev,
+    recent_flows_raw = SUM(day_flows) WHERE is_recent_ev,
+    recent_hosts_raw = MAX(day_hosts) WHERE is_recent_ev,
+    recent_fwd_bytes_raw = SUM(day_fwd_bytes) WHERE is_recent_ev,
+    recent_rev_bytes_raw = SUM(day_rev_bytes) WHERE is_recent_ev,
+    sample_snis = VALUES(day_snis) WHERE is_recent_ev
+  BY destination.ip
+| EVAL recent_flows = COALESCE(recent_flows_raw, TO_LONG(0)),
+       recent_hosts = COALESCE(recent_hosts_raw, TO_LONG(0)),
+       recent_fwd_kb = ROUND(COALESCE(recent_fwd_bytes_raw, TO_LONG(0)) / 1024.0, 1),
+       recent_rev_kb = ROUND(COALESCE(recent_rev_bytes_raw, TO_LONG(0)) / 1024.0, 1)
+| WHERE baseline_days == 0
+  AND recent_hosts >= 2
+  AND recent_flows >= 4
+  AND recent_rev_kb < 51200.0
+| EVAL detection = "rolling_30d_multi_host_first_seen_egress_fanin"
+| SORT recent_hosts DESC, recent_flows DESC
+| LIMIT 100
+
+
+// ============================================================================
+// P4. [ENCRYPTED TLS / LLM EGRESS] Growing-Context ("Sawtooth") Outbound TLS
+//     Turn Pattern (Self-Hosted LLM Proxy / Autonomous Agent Egress)
+//     - Pure encrypted flow geometry: detects a single internal server sending
+//       5-60 bidirectional outbound TLS flows within 15 minutes to a single
+//       external IP where outbound payload size expands BOTH in spread
+//       (`max/min >= 3.0`) AND across time (`second_half_avg / first_half_avg
+//       >= 1.5`, verifying genuine growing LLM context rather than random
+//       batch variance), while response payloads stay compact (`avg_in <= 64 KB`).
+//     - The `turns <= 60` cap and temporal-growth check automatically silence
+//       high-frequency log shippers / SIEM forwarders (100-2000+ req/15m) and
+//       bulk object-store uploads (`max_out <= 2 MB`); scope out approved
+//       developer workstations / corporate AI gateway IPs in production.
+// ============================================================================
+FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND destination.ip IS NOT NULL
+  AND TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")) IN ("tcp", "6")
+  AND TO_STRING(destination.port) IN ("443", "8000", "8080", "8443", "11434")
+  AND CIDR_MATCH(
+      TO_IP(source.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+    )
+  AND NOT CIDR_MATCH(
+      TO_IP(destination.ip),
+      "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+      "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
+    )
+| EVAL sni = TO_LOWER(COALESCE(TO_STRING(tls.client.server_name), "")),
+       fwd_b = COALESCE(TO_LONG(source.bytes), TO_LONG(0)),
+       rev_b = COALESCE(TO_LONG(destination.bytes), TO_LONG(0)),
+       bucket = DATE_TRUNC(15 minutes, @timestamp),
+       minute_in_bucket = DATE_EXTRACT("minute_of_hour", @timestamp) % 15,
+       is_second_half = minute_in_bucket >= 7
+| WHERE fwd_b >= 400 AND fwd_b <= 2097152
+  AND rev_b >= 200 AND rev_b <= 262144
+  AND NOT sni RLIKE ".*\\.(microsoft\\.com|windows\\.net|azure\\.com|microsoftonline\\.com|office\\.com|office365\\.com|googleapis\\.com|amazonaws\\.com|ubuntu\\.com|digicert\\.com)"
+| STATS
+    turns = COUNT(*),
+    min_out = MIN(fwd_b),
+    max_out = MAX(fwd_b),
+    first_half_turns = COUNT(*) WHERE NOT is_second_half,
+    second_half_turns = COUNT(*) WHERE is_second_half,
+    first_half_avg_raw = AVG(fwd_b) WHERE NOT is_second_half,
+    second_half_avg_raw = AVG(fwd_b) WHERE is_second_half,
+    avg_in_raw = AVG(rev_b),
+    distinct_out_sizes = COUNT_DISTINCT(fwd_b),
+    snis = VALUES(sni),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY source.ip, destination.ip, destination.port, bucket
+| EVAL first_half_avg = ROUND(COALESCE(first_half_avg_raw, 0.0), 1),
+       second_half_avg = ROUND(COALESCE(second_half_avg_raw, 0.0), 1),
+       avg_in = ROUND(avg_in_raw, 1),
+       growth_ratio = ROUND(max_out * 1.0 / GREATEST(min_out, 1), 2),
+       temporal_growth = ROUND(second_half_avg / GREATEST(first_half_avg, 1.0), 2)
+| WHERE turns >= 5 AND turns <= 60
+  AND distinct_out_sizes >= 4
+  AND first_half_turns >= 2 AND second_half_turns >= 2
+  AND growth_ratio >= 3.0
+  AND temporal_growth >= 1.5
+  AND max_out >= 2000
+  AND avg_in <= 65536.0
+| EVAL detection = "zero_ioc_encrypted_tls_sawtooth_egress"
+| SORT temporal_growth DESC, growth_ratio DESC
+| LIMIT 100
