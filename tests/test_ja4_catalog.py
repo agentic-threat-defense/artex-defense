@@ -118,8 +118,8 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
         b"Accept-Encoding: gzip\r\n\r\n"
     )
 
-    # 2. Sweeper sends 3 distinct TLS versions (SSLv3/TLS1.0/TLS1.2) + raw IP literal SNI (must be stripped from sample_snis)
-    sw_v10 = _build_tls_client_hello(legacy_ver=0x0301, ciphers=[0x002F, 0x0035], sni=target_ip)
+    # 2. Sweeper sends 3 distinct TLS versions (TLS1.0/TLS1.1/TLS1.2) + raw IP:port SNI (must be stripped from sample_snis)
+    sw_v10 = _build_tls_client_hello(legacy_ver=0x0301, ciphers=[0x002F, 0x0035], sni=f"{target_ip}:443")
     sw_v11 = _build_tls_client_hello(legacy_ver=0x0302, ciphers=[0x002F, 0x0035, 0x009C], sni=target_ip)
     sw_v12 = _build_tls_client_hello(legacy_ver=0x0303, ciphers=[0xC02F, 0xC030], sni=target_ip)
 
@@ -137,7 +137,7 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     (nginx_dir / "access.log").write_text(
         "\n".join(
             [
-                f'{impersonator_ip} - - [07/Dec/2026:12:00:01 +0000] "GET /admin HTTP/1.1" 403 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36 https://evil.example/ref"',
+                f'{impersonator_ip} - - [07/Dec/2026:12:00:01 +0000] "GET /admin HTTP/1.1" 403 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 `id` 192.0.2.55 https://evil.example/ref"',
                 f'{impersonator_ip} - - [07/Dec/2026:12:00:02 +0000] "GET /debug HTTP/1.1" 404 128 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36"',
             ]
         )
@@ -146,7 +146,7 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     )
 
     res = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH), str(cap_dir)],
+        [sys.executable, str(SCRIPT_PATH), str(cap_dir), "--salt", "unit-test-hmac-secret"],
         capture_output=True,
         text=True,
         check=False,
@@ -160,17 +160,19 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     raw_json_text = out_json.read_text(encoding="utf-8")
     raw_md_text = out_md.read_text(encoding="utf-8")
 
-    # Hard OpSec/anonymization invariant: ZERO raw source or target IPs in exported catalog
-    for forbidden_ip in (impersonator_ip, sweeper_ip, target_ip):
+    # Hard OpSec/anonymization invariant: ZERO raw source, target, or UA-embedded IPs in exported catalog
+    for forbidden_ip in (impersonator_ip, sweeper_ip, target_ip, "192.0.2.55"):
         assert forbidden_ip not in raw_json_text, f"Raw IP {forbidden_ip} leaked into JSON catalog!"
         assert forbidden_ip not in raw_md_text, f"Raw IP {forbidden_ip} leaked into Markdown catalog!"
 
-    # URL schemes in untrusted User-Agents must be defanged
+    # URL schemes defanged, embedded IPs redacted, and backticks escaped in Markdown cells
     assert "https://evil.example" not in raw_json_text
     assert "hxxps://evil.example" in raw_json_text
+    assert "[IP_REDACTED]" in raw_json_text
+    assert "`id`" not in raw_md_text
 
     data = json.loads(raw_json_text)
-    assert data["totals"]["pcaps_scanned"] if "pcaps_scanned" in data["totals"] else data["pcaps_scanned"] == 1
+    assert data["pcaps_scanned"] == 1
     assert data["totals"]["tls_client_hellos"] == 4
     assert data["totals"]["tls_sweeper_ips"] == 1
     assert data["totals"]["unique_ja4h"] == 1
@@ -178,7 +180,9 @@ def test_ja4_catalog_builder_anonymizes_ips_separates_sweepers_and_catches_imper
     assert data["ja4_category_breakdown"].get("tls_cipher_or_version_sweeper", 0) == 3
 
     imp = data["browser_ua_impersonators"][0]
-    assert imp["ip_tag"].startswith("SRC_") and len(imp["ip_tag"]) == 14
+    mod = _load_catalog_mod()
+    assert imp["ip_tag"] == mod._anonymize_ip(impersonator_ip, salt="unit-test-hmac-secret")
+    assert imp["ip_tag"] != mod._anonymize_ip(impersonator_ip, salt="")
     assert imp["http_4xx"] == 2
     assert imp["non_browser_ja4s"] and imp["stripped_cli_ja4hs"]
 

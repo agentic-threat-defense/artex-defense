@@ -20,8 +20,10 @@ from __future__ import annotations
 import argparse
 import collections
 import hashlib
+import hmac
 import ipaddress
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -52,6 +54,8 @@ HONEST_AUTO_UA_RE = re.compile(
     re.IGNORECASE,
 )
 URL_SCHEME_RE = re.compile(r"\bhttps?://", re.IGNORECASE)
+IPV4_EMBED_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+IPV6_EMBED_RE = re.compile(r"(?<![A-Fa-f0-9:])(?:[A-Fa-f0-9]{1,4}:){2,7}[A-Fa-f0-9]{0,4}(?![A-Fa-f0-9:])")
 
 # Supplemental well-known browser JA4_b cipher-suite markers (enrichment only)
 KNOWN_BROWSER_JA4_B: dict[str, str] = {
@@ -60,15 +64,30 @@ KNOWN_BROWSER_JA4_B: dict[str, str] = {
 }
 
 
-def _anonymize_ip(ip: str) -> str:
-    """Return a deterministic, non-reversible anonymized source tag."""
-    digest = hashlib.sha256(ip.strip().encode("utf-8")).hexdigest()[:10]
+def _anonymize_ip(ip: str, *, salt: str = "") -> str:
+    """Return a deterministic pseudonymized source tag (`SRC_<10hex>`).
+
+    Without `--salt`, uses plain SHA-256[:10] for consistent offline quarantine
+    correlation across runs (not cryptographically irreversible over IPv4's 2^32
+    space). Supply `--salt` (or `ARTEX_CATALOG_SALT`) for keyed HMAC-SHA256
+    pseudonymization before sharing catalogs externally.
+    """
+    raw = ip.strip().encode("utf-8")
+    if salt:
+        digest = hmac.new(salt.encode("utf-8"), raw, hashlib.sha256).hexdigest()[:10]
+    else:
+        digest = hashlib.sha256(raw).hexdigest()[:10]
     return f"SRC_{digest}"
 
 
 def _is_ip_literal(value: str) -> bool:
+    s = value.strip()
+    if s.startswith("[") and "]" in s:
+        s = s[1 : s.index("]")]
+    elif s.count(":") == 1 and s.rsplit(":", 1)[1].isdigit():
+        s = s.rsplit(":", 1)[0]
     try:
-        ipaddress.ip_address(value.strip("[]"))
+        ipaddress.ip_address(s)
         return True
     except ValueError:
         return False
@@ -77,7 +96,14 @@ def _is_ip_literal(value: str) -> bool:
 def _sanitize_text(value: str, max_len: int = 120) -> str:
     cleaned = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", value).strip()
     cleaned = URL_SCHEME_RE.sub(lambda m: "hxxps://" if "s" in m.group(0).lower() else "hxxp://", cleaned)
+    cleaned = IPV4_EMBED_RE.sub("[IP_REDACTED]", cleaned)
+    cleaned = IPV6_EMBED_RE.sub(lambda m: "[IP_REDACTED]" if _is_ip_literal(m.group(0)) else m.group(0), cleaned)
     return cleaned[:max_len]
+
+
+def _md_code_cell(value: str, max_len: int = 55) -> str:
+    """Escape pipes and backticks so untrusted strings cannot break Markdown table cells."""
+    return value[:max_len].replace("|", "/").replace("`", "'")
 
 
 def load_reference_db(patterns_path: Path) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
@@ -139,6 +165,7 @@ def build_catalog(
     patterns_path: Path | None = None,
     extra_tls_ports: set[int] | None = None,
     capture_label: str | None = None,
+    salt: str = "",
 ) -> dict[str, Any]:
     """Scan PCAPs + optional Nginx access log offline and return an anonymized JA4/JA4H catalog."""
     ref_path = patterns_path or (REPO_ROOT / "rules" / "intel_hunting" / "ja4_agentic_patterns.json")
@@ -228,7 +255,7 @@ def build_catalog(
         if bad_ja4s or bad_ja4hs:
             impersonators.append(
                 {
-                    "ip_tag": _anonymize_ip(ip),
+                    "ip_tag": _anonymize_ip(ip, salt=salt),
                     "http_reqs": ip_reqs[ip],
                     "http_4xx": ip_4xx[ip],
                     "browser_uas": browser_uas[:3],
@@ -348,7 +375,7 @@ def render_markdown(catalog: dict[str, Any]) -> str:
     ]
     non_sweepers = [e for e in catalog["ja4_fingerprints"] if e["category"] != "tls_cipher_or_version_sweeper"]
     for e in non_sweepers[:15]:
-        uas_str = "; ".join(u[:45].replace("|", "/") for u in e["associated_http_uas"][:2]) or "-"
+        uas_str = "; ".join(_md_code_cell(u, 45) for u in e["associated_http_uas"][:2]) or "-"
         lines.append(
             f"| `{e['ja4']}` | {e['flows']} | {e['unique_source_ips']} | {e['pcaps_seen']} | {e['inferred_runtime']} | `{e['category']}` | `{uas_str}` |"
         )
@@ -360,7 +387,7 @@ def render_markdown(catalog: dict[str, Any]) -> str:
         "| :--- | ---: | ---: | :--- | :--- | :--- |",
     ]
     for e in catalog["ja4h_fingerprints"][:12]:
-        uas_str = "; ".join(u[:45].replace("|", "/") for u in e["associated_http_uas"][:2]) or "-"
+        uas_str = "; ".join(_md_code_cell(u, 45) for u in e["associated_http_uas"][:2]) or "-"
         lines.append(
             f"| `{e['ja4h']}` | {e['flows']} | {e['unique_source_ips']} | {e['known_runtime']} | `{e['stripped_cli_reason'] or 'no'}` | `{uas_str}` |"
         )
@@ -374,7 +401,7 @@ def render_markdown(catalog: dict[str, Any]) -> str:
             "| :--- | ---: | :--- | :--- |",
         ]
         for imp in impersonators[:10]:
-            ua_disp = imp["browser_uas"][0][:55].replace("|", "/")
+            ua_disp = _md_code_cell(imp["browser_uas"][0], 55)
             ev_bits = list(imp["non_browser_ja4s"].items())[:2] + list(imp["stripped_cli_ja4hs"].items())[:2]
             ev_str = ", ".join(f"`{k[:22]}...` ({v})" for k, v in ev_bits)
             lines.append(f"| `{imp['ip_tag']}` | {imp['http_reqs']} ({imp['http_4xx']}) | `{ua_disp}` | {ev_str} |")
@@ -397,6 +424,11 @@ def main() -> None:
     parser.add_argument("--access-log", type=Path, default=None, help="Optional Nginx/Apache combined access log.")
     parser.add_argument("--patterns-json", type=Path, default=None, help="Optional override for `ja4_agentic_patterns.json`.")
     parser.add_argument("--extra-tls-port", type=int, action="append", default=[], help="Additional destination TCP port(s) to inspect for TLS ClientHello.")
+    parser.add_argument(
+        "--salt",
+        default=None,
+        help="Optional HMAC-SHA256 salt for non-reversible source-IP pseudonymization (defaults to ARTEX_CATALOG_SALT env if set).",
+    )
     parser.add_argument("--out-json", type=Path, default=None, help="Output JSON catalog path.")
     parser.add_argument("--out-md", type=Path, default=None, help="Output Markdown summary path.")
     args = parser.parse_args()
@@ -410,12 +442,14 @@ def main() -> None:
     out_json = args.out_json or (base_dir / "local_ja4_db.json")
     out_md = args.out_md or (base_dir / "local_ja4_catalog.md")
 
+    salt = args.salt if args.salt is not None else os.environ.get("ARTEX_CATALOG_SALT", "")
     catalog = build_catalog(
         pcap_dir=pcap_dir,
         access_log=access_log if access_log.is_file() else None,
         patterns_path=args.patterns_json,
         extra_tls_ports=set(args.extra_tls_port) if args.extra_tls_port else None,
         capture_label=base_dir.name,
+        salt=salt,
     )
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_md.parent.mkdir(parents=True, exist_ok=True)

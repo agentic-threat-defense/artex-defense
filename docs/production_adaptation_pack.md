@@ -209,3 +209,15 @@ Drop-in **30-day rolling entity baseline packs** (comparing each entity's prior 
 | **Elastic ES\|QL (ECS 8.x/9.x)** *(live-verified on ES 9.5.3)* | [`rules/queries/rolling_baselines_elastic_esql.esql`](../rules/queries/rolling_baselines_elastic_esql.esql) | **B1:** AWS CloudTrail per-principal service fanout & access-denied spikes (`>=3x` 29d daily avg & `> max+2`); **B2:** Per-principal first-seen external source IP drift (zero static IP allowlists); **B3:** Okta/Entra/Workspace per-user new-IP CLI/failure bursts; **B4:** Per-vhost HTTP `4xx` & URI-entropy spikes. |
 | **Microsoft Sentinel / Defender XDR (KQL)** | [`rules/queries/rolling_baselines_microsoft_kql.kql`](../rules/queries/rolling_baselines_microsoft_kql.kql) | Native `let baseline ... join kind=leftouter / leftanti` equivalents across `AWSCloudTrail`, `SigninLogs`, and `W3CIISLog` / `AppServiceHTTPLogs`. |
 | **Splunk SPL** | [`rules/queries/rolling_baselines_splunk_spl.spl`](../rules/queries/rolling_baselines_splunk_spl.spl) | Single-pass `earliest=-30d@d` `bucket _time span=1d` + `stats` pipelines (avoids Splunk's 50,000-row subsearch `join` cap). |
+
+### 5.1 Internet-Census Scanner Normalization via Elastic `ip_range` `ENRICH` (`scripts/compile_elastic_scanner_enrich.py`)
+
+To stop analysts from burning triage time on recurring internet-census crawlers (`Censys`, `Shodan`, `Shadowserver`, `Driftnet`, `BinaryEdge`, `Infrawatch`, `VisionHeight`, `Stretchoid`, commercial ASM ranges) **without** ever trusting spoofable `User-Agent` strings:
+
+```bash
+python3 scripts/compile_elastic_scanner_enrich.py \
+  --out-dir quarantine/scanner_enrich \
+  --extra-cidrs authorized_internal_scanners.csv
+```
+
+This compiles `28` curated `MISP/misp-warninglists` CIDR feeds (plus your org's authorized internal vulnerability scanners) into an Elasticsearch `ip_range` index (`artex-scanner-cidrs`), a `range` enrich policy (`artex-scanner-cidr-policy`), and drop-in generic ECS ES\|QL `| ENRICH` triage queries (`verified_scanner:<Org>`, `spoofed_scanner_ua`, and `unattributed_external`, using `MV_CONCAT(TO_STRING(scanner_org), "/")` so overlapping CIDRs format cleanly). Use `scanner_org` to normalize Tier-2 recon and `JA4` whiplash queues — **never** suppress Tier-1 exploitation alerts (IMDS SSRF, webshells, honey-routes, `4xx -> 2xx` write pivots) on scanner enrichment alone.
