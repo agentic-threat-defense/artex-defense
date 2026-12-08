@@ -562,7 +562,7 @@ EDR_DISCOVERY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "edr_sensor_probe",
         re.compile(
-            r"(csfalcon|crowdstrike|sentinelagent|cbdefense|defender|windefend|sysmon|edr)"
+            r"\b(csfalcon\w*|crowdstrike\w*|sentinelagent\w*|cbdefense\w*|defender\w*|windefend\w*|sysmon\w*|mdatp\w*|edr)\b"
             r".*(query|status|sc\s+query|get-service|tasklist|ps\s|pgrep|systemctl)",
             re.IGNORECASE,
         ),
@@ -571,11 +571,15 @@ EDR_DISCOVERY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "edr_sensor_probe_rev",
         re.compile(
             r"(sc\s+query|get-service|tasklist|systemctl\s+status|pgrep)"
-            r".*(csfalcon|crowdstrike|sentinel|carbonblack|windefend|sysmon|falcon-sensor)",
+            r".*\b(csfalcon\w*|crowdstrike\w*|sentinel\w*|carbonblack\w*|windefend\w*|sysmon\w*|falcon-sensor|mdatp\w*)\b",
             re.IGNORECASE,
         ),
     ),
 ]
+BENIGN_EDR_INSTALLER_RE = re.compile(
+    r"(?:MdeInstallerWrapper\.py|Microsoft\.Azure\.AzureDefenderForServers|AzureSecurityCenter|mdatp_onboarding)",
+    re.IGNORECASE,
+)
 
 RECON_CMD_RE = re.compile(
     r"\b(whoami|id|uname|ipconfig|ifconfig|ip\s+(?:a|addr|route)|nltest|net\s+user|net\s+group|net\s+localgroup|"
@@ -588,7 +592,7 @@ RECON_CMD_RE = re.compile(
 # High-confidence web/appliance daemon parents (any shell spawn is suspicious)
 # Exact / versioned daemon basename matcher (prevents path-substring FPs like /home/passenger/deploy.sh or /srv/puma-docs/build.sh)
 WEB_PARENT_BASE_RE = re.compile(
-    r"^(?:w3wp\.exe|nginx(?:\.exe)?|httpd(?:\.exe)?|apache\d*(?:\.exe)?|php-fpm[\d.]*|php-cgi[\d.]*(?:\.exe)?|tomcat\d*(?:\.exe)?|nitro|restjavad|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger)$",
+    r"^(?:w3wp\.exe|nginx(?:\.exe)?|httpd(?:\.exe)?|apache\d*(?:\.exe)?|php-fpm[\d.]*|php-cgi[\d.]*(?:\.exe)?|tomcat\d*(?:\.exe)?|nitro|restjavad|sqlservr\.exe|postgres|mysqld|mariadbd|puma|unicorn|unicorn_rails|passenger)$",
     re.IGNORECASE,
 )
 
@@ -654,6 +658,8 @@ SHELL_CHILD_BASES: frozenset[str] = frozenset(
         "pwsh",
         "bash",
         "sh",
+        "dash",
+        "zsh",
     }
 )
 # Direct interpreter / downloader children spawned by web daemons (nginx/w3wp/httpd/php-fpm)
@@ -782,9 +788,14 @@ IDP_SP_SECRET_FAIL_RE = re.compile(
     re.IGNORECASE,
 )
 # Okta Threat Intel (Oct/Nov 2026): high-velocity user.risk.detect, Workflows invoke-URL/clientToken abuse, wildcard OAuth callbacks
+# + Microsoft Entra ID (AIR-DS-2026-001 Mizan Chain): permanent Global Admin outside PIM, app/SP credential backdoors, self-named pentest apps
 IDP_WORKFLOW_OR_OAUTH_ABUSE_RE = re.compile(
     r"(workflows\.user\.invoke|/api/flo/|clienttoken=|"
-    r"redirect_uri=[^&\s]*(?:\*|%2a|[./:@](?:interact\.sh|oast\.[a-z]{2,10}|webhook\.site|sslip\.io|nip\.io|xip\.io|traefik\.me)(?![a-z0-9.\-])))",
+    r"redirect_uri=[^&\s]*(?:\*|%2a|[./:@](?:interact\.sh|oast\.[a-z]{2,10}|webhook\.site|sslip\.io|nip\.io|xip\.io|traefik\.me)(?![a-z0-9.\-]))|"
+    r"add member to role outside of pim.*(?:global administrator|privileged role administrator|application administrator|cloud application administrator)|"
+    r"(?:update|create) application\s*[-–—]\s*certificates and secrets management|"
+    r"add service principal credentials|"
+    r"(?:add|create) (?:application|service principal)\b.*\b(?:pentest|pen-test|redteam|artex|exploit)[-_a-z0-9]*)",
     re.IGNORECASE,
 )
 IDP_RISK_DETECT_RE = re.compile(r"user\.risk\.detect", re.IGNORECASE)
@@ -2664,10 +2675,12 @@ def _inspect_window_signals(
                         reasons.add("agentic_user_agent_burst")
                     break
 
-        for label, pattern in EDR_DISCOVERY_PATTERNS:
-            if pattern.search(ev.get("command_line", "")):
-                edr_hits += 1
-                indicators.add(f"{label}:{ev['command_line'][:80]}")
+        cmd_for_edr = ev.get("command_line", "")
+        if cmd_for_edr and not BENIGN_EDR_INSTALLER_RE.search(cmd_for_edr):
+            for label, pattern in EDR_DISCOVERY_PATTERNS:
+                if pattern.search(cmd_for_edr):
+                    edr_hits += 1
+                    indicators.add(f"{label}:{cmd_for_edr[:80]}")
 
         # Edge appliance VPN/auth failures & management URI probing
         if ev.get("surface") == "edge_appliance" or EDGE_PROBE_PATH_RE.search(ev_path):
@@ -2967,9 +2980,15 @@ def _inspect_window_signals(
                 if is_external_ip and action_norm == "assumerole":
                     cloud_ec2_role_external_assumerole = True
                     indicators.add(f"ec2_role_external_assumerole:{ev.get('actor', '')[:70]}")
-            # Hand-rolled raw non-SDK SigV4 CloudTrail UA (e.g. Python-urllib/3.12) & self-named offensive role sessions
+            # Hand-rolled raw non-SDK SigV4 CloudTrail UA (e.g. Python-urllib/3.12) — strictly scoped to AWS CloudTrail
+            is_aws_cloudtrail_ev = (
+                ev.get("event_type") == "cloudtrail"
+                or ev.get("dest_host", "").lower().endswith(".amazonaws.com")
+                or actor_str.lower().startswith("arn:aws:")
+            )
             if (
-                not is_auth_console_ui
+                is_aws_cloudtrail_ev
+                and not is_auth_console_ui
                 and not cloud_is_iac_automation
                 and _is_valid_ip_address(source_host)
                 and CLOUD_RAW_SIGV4_NON_SDK_UA_RE.search(ua_raw)
@@ -3010,7 +3029,7 @@ def _inspect_window_signals(
 
         # IdP (Okta / Entra ID): 2FA fatigue/OTP brute-force, rogue MFA factor tampering, legacy /api/v1/authn,
         # SP invalid client-secret guessing -> success, and non-interactive SP multi-resource fan-out
-        idp_blob = f"{action_raw} {ev_path}"
+        idp_blob = f"{action_raw} {ev_path} {cmd_raw}".strip()
         if IDP_MFA_FAIL_RE.search(idp_blob) and (status is None or status >= 400):
             idp_mfa_failures += 1
             indicators.add(f"idp_mfa_fail:{action_raw[:60]}")

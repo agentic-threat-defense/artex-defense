@@ -74,10 +74,10 @@ event.type == "Process Creation" AND (
 // T2-B. Web / Service / Ruby / PHP / JS Runtime Parent Spawning Shell (Covers PHP2Shell, React2Shell, Ruby2Shell CVE-2026-132825;
 //       excludes Tanium Comply Java, localhost Invoke-WebRequest, and scopes GCP metadata.google.internal to standalone curl/wget)
 event.type == "Process Creation" AND
-tgt.process.name in:anycase ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash") AND
+tgt.process.name in:anycase ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash", "dash", "zsh") AND
 NOT (src.process.name in:anycase ("java", "java.exe") AND tgt.process.cmdline matches "(?i)tanium.*client.*extensions.*comply.*runtime_support") AND
 NOT (tgt.process.cmdline matches "(?i)invoke-webrequest\\s+.*https?://(?:127\\.0\\.0\\.1|localhost)[:/]" AND NOT tgt.process.cmdline contains:anycase (";", "&&", "||", "|", "`", "$(")) AND (
-  src.process.name in:anycase ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "puma", "unicorn", "unicorn_rails", "passenger") OR
+  src.process.name in:anycase ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "postgres", "mysqld", "mariadbd", "puma", "unicorn", "unicorn_rails", "passenger") OR
   src.process.name matches "(?i)^(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\.exe)?$" OR
   (src.process.name in:anycase ("java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe", "php", "php.exe", "ruby", "ruby.exe") AND (
     tgt.process.cmdline contains:anycase ("whoami", "nltest", "sc query", "Invoke-WebRequest", "-enc ", "-encodedcommand", "base64", "/dev/tcp") OR

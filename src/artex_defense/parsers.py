@@ -287,14 +287,30 @@ def _normalize_entra_record(record: dict[str, Any]) -> dict[str, Any]:
         or "login.microsoftonline.com"
     )
     ua = str(record.get("userAgent") or "")
-    op_name = str(record.get("operationName") or "")
+    op_name = str(record.get("operationName") or record.get("activityDisplayName") or "")
+
+    # Extract Entra directoryAudit targetResources (e.g., "Role:Global Administrator", "Application:pentest-i200-test")
+    target_summaries: list[str] = []
+    target_resources = record.get("targetResources")
+    if isinstance(target_resources, list):
+        for tr in target_resources[:4]:
+            if not isinstance(tr, dict):
+                continue
+            t_type = str(tr.get("type") or "").strip()
+            t_name = str(tr.get("displayName") or tr.get("userPrincipalName") or "").strip()
+            if t_name:
+                target_summaries.append(f"{t_type}:{t_name}" if t_type else t_name)
+    cmd_line = " | ".join(target_summaries)
 
     err_code = status_obj.get("errorCode")
     failure_reason = str(status_obj.get("failureReason") or record.get("resultReason") or "")
     result_str = str(record.get("result") or "").lower()
 
-    is_sp = bool(record.get("servicePrincipalName") or record.get("servicePrincipalId")) or (
-        record.get("isInteractive") is False
+    # Only classify true workload/Service Principal sign-ins as `idp_sp_auth` — never human users'
+    # background `isInteractive: false` OAuth token refreshes (which populate `userPrincipalName`).
+    has_human_user = bool(record.get("userPrincipalName") or record.get("userId"))
+    is_sp = bool(record.get("servicePrincipalName")) or (
+        bool(record.get("servicePrincipalId")) and not has_human_user
     )
 
     if err_code is not None and str(err_code).strip() != "":
@@ -321,13 +337,14 @@ def _normalize_entra_record(record: dict[str, Any]) -> dict[str, Any]:
         ts=ts,
         source_host=src_ip,
         actor=actor,
-        event_type="idp_sp_auth" if is_sp else "idp_auth",
+        event_type="idp_sp_auth" if is_sp else ("idp_audit" if op_name else "idp_auth"),
         surface="cloud_iam",
         appliance="entra_id",
         dest_host=dest_host,
         dest_port=443,
-        http_path="/oauth2/v2.0/token" if is_sp else "/signin",
+        http_path="/oauth2/v2.0/token" if is_sp else ("/audit" if op_name else "/signin"),
         user_agent=ua,
+        command_line=cmd_line,
         status_code=status_code,
         action=action,
         raw=record,
@@ -888,6 +905,7 @@ def normalize_json_record(
             "servicePrincipalName",
             "resourceDisplayName",
             "operationName",
+            "activityDisplayName",
             "conditionalAccessStatus",
         )
     ):

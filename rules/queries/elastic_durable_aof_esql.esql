@@ -176,6 +176,7 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
       parent_low IN (
           "w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2",
           "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe",
+          "postgres", "mysqld", "mariadbd",
           "puma", "unicorn", "unicorn_rails", "passenger", "gunicorn", "uvicorn",
           "java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe",
           "php", "php.exe", "ruby", "ruby.exe", "dotnet", "dotnet.exe"
@@ -184,7 +185,7 @@ FROM logs-endpoint.events.process-*, logs-windows.sysmon_operational-*, logs-aud
       OR parent_low RLIKE "php[0-9.]+\\-fpm"
   )
 | EVAL cmd_low = TO_LOWER(TO_STRING(process.command_line)),
-       cmd_norm = REPLACE(TO_LOWER(TO_STRING(process.command_line)), "\"", " "),
+       cmd_norm = REPLACE(REPLACE(TO_LOWER(TO_STRING(process.command_line)), "\t", " "), "\"", " "),
        has_shell_chain = cmd_low LIKE "*;*"
                       OR cmd_low LIKE "*&*"
                       OR cmd_low LIKE "*|*"

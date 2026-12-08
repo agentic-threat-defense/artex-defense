@@ -202,7 +202,7 @@ WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
   AND (
     LOWER(COALESCE(command_line, '')) RLIKE '(chmod\\s+[^;|&]*(u\\+s|\\+s|\\b[467][0-7]{3}\\b)[^;|&]*(/tmp/|/var/tmp/|/dev/shm/)|(/tmp/|/var/tmp/|/dev/shm/)[^\\s]+rootsh)'
     OR (
-      LOWER(COALESCE(parent_process_name, '')) RLIKE '(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$'
+      LOWER(COALESCE(parent_process_name, '')) RLIKE '(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|postgres|mysqld|mariadbd|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$'
       AND LOWER(COALESCE(process_name, '')) RLIKE '(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh(\\.exe)?)$'
       AND NOT LOWER(COALESCE(command_line, '')) RLIKE '(--version|--help|logrotate|certbot|healthcheck)'
     )

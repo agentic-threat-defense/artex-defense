@@ -104,9 +104,9 @@ any where
 //       (Covers PHP2Shell, React2Shell, Ruby2Shell CVE-2026-132825; excludes Tanium Comply Java
 //        and scopes GCP metadata.google.internal exemption to standalone curl/wget)
 process where event.type == "start" and
-  process.name : ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash") and
+  process.name : ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "sh", "bash", "dash", "zsh") and
   not (process.parent.name : ("java", "java.exe") and process.command_line : "*tanium*client*extensions*comply*runtime_support*") and (
-    process.parent.name : ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "puma", "unicorn", "unicorn_rails", "passenger") or
+    process.parent.name : ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "postgres", "mysqld", "mariadbd", "puma", "unicorn", "unicorn_rails", "passenger") or
     process.parent.name regex~ "(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\\.exe)?" or
     (process.parent.name : ("java", "java.exe", "node", "node.exe", "bun", "bun.exe", "deno", "deno.exe", "php", "php.exe", "ruby", "ruby.exe") and (
       process.command_line : ("*whoami*", "*nltest*", "*sc query*", "*Invoke-WebRequest*", "*-enc *", "*-encodedcommand*", "*base64*", "*/dev/tcp*") or

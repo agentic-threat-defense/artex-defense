@@ -358,3 +358,57 @@ def test_idp_oauth_redirect_uri_wildcard_dns_evasion(tmp_path: Path) -> None:
         },
     ]
     assert scan_telemetry_file(_write_jsonl(tmp_path / "oauth_benign.jsonl", benign_oauth)) == []
+
+
+def test_entra_directory_audits_global_admin_and_human_noninteractive_hygiene(tmp_path: Path) -> None:
+    """AIR-DS-2026-001 regressions: native Graph directoryAudits catches Global Admin/app-secret backdoors; human nonInteractive refreshes do not FP."""
+    # TP: Native Microsoft Graph directoryAudits (activityDisplayName + targetResources)
+    audit_tp = [
+        {
+            "activityDateTime": "2026-12-06T20:59:48Z",
+            "activityDisplayName": "Add application",
+            "result": "success",
+            "initiatedBy": {"user": {"userPrincipalName": "helpdesk@corp.test", "ipAddress": "198.51.100.70"}},
+            "targetResources": [{"type": "Application", "displayName": "pentest-i200-test"}],
+        },
+        {
+            "activityDateTime": "2026-12-06T23:01:36Z",
+            "activityDisplayName": "Add member to role outside of PIM (permanent)",
+            "result": "success",
+            "initiatedBy": {"user": {"userPrincipalName": "adm@corp.test", "ipAddress": "198.51.100.71"}},
+            "targetResources": [{"type": "Role", "displayName": "Global Administrator"}],
+        },
+        {
+            "activityDateTime": "2026-12-06T23:22:02Z",
+            "activityDisplayName": "Update application \u2013 Certificates and secrets management",
+            "result": "success",
+            "initiatedBy": {"user": {"userPrincipalName": "adm@corp.test", "ipAddress": "198.51.100.72"}},
+            "targetResources": [{"type": "Application", "displayName": "Vendor Backup Connector"}],
+        },
+    ]
+    cands = scan_telemetry_file(_write_jsonl(tmp_path / "entra_da_tp.jsonl", audit_tp))
+    assert len(cands) == 3
+    assert all("idp_probe_registration_or_workflow_abuse" in c.reasons and c.alert_tier == "alert" for c in cands)
+
+    # TN: Human admin background `isInteractive: False` sign-ins across 6 resources + CLI UA must NOT fire SP fanout or AWS SigV4
+    human_bg = [
+        {
+            "createdDateTime": f"2026-12-06T12:00:{i * 15:02d}Z",
+            "ipAddress": "198.51.100.80",
+            "userPrincipalName": "admin@corp.test",
+            "userId": "11111111-2222-3333-4444-555555555555",
+            "servicePrincipalId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "resourceDisplayName": res,
+            "isInteractive": False,
+            "userAgent": "python-requests/2.32.0",
+            "status": {"errorCode": 0},
+        }
+        for i, res in enumerate(
+            ["Microsoft Graph", "Windows Azure Active Directory", "Azure Portal", "Office 365 Exchange Online", "SharePoint Online", "Microsoft Teams"]
+        )
+    ]
+    cands_tn = scan_telemetry_file(_write_jsonl(tmp_path / "entra_human_bg_tn.jsonl", human_bg))
+    tn_reasons = {r for c in cands_tn for r in c.reasons}
+    assert "idp_sp_multi_resource_fanout" not in tn_reasons
+    assert "cloud_raw_sigv4_non_sdk_ua" not in tn_reasons
+

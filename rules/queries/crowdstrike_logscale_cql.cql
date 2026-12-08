@@ -109,8 +109,8 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 //        Tanium Comply Java CIS audits, JetBrains IDE terminals, and rotatelogs drop early; excludes unchained GCP
 //        metadata.google.internal curl/wget & localhost Invoke-WebRequest probes)
 #event_simpleName=ProcessRollup2
-| ImageFileName=/[\/\\](cmd\.exe|powershell\.exe|pwsh(\.exe)?|sh|bash)$/i
-| ParentBaseFileName=/^(w3wp\.exe|nginx(\.exe)?|httpd(\.exe)?|apache[\d.]*(\.exe)?|php-fpm[\d.]*(\.exe)?|php-cgi[\d.]*(\.exe)?|restjavad|tomcat[\d.]*(\.exe)?|sqlservr\.exe|puma|unicorn|unicorn_rails|passenger|java(\.exe)?|node(\.exe)?|bun(\.exe)?|deno(\.exe)?|php(\.exe)?|ruby(\.exe)?)$/i
+| ImageFileName=/[\/\\](cmd\.exe|powershell\.exe|pwsh(\.exe)?|sh|bash|dash|zsh)$/i
+| ParentBaseFileName=/^(w3wp\.exe|nginx(\.exe)?|httpd(\.exe)?|apache[\d.]*(\.exe)?|php-fpm[\d.]*(\.exe)?|php-cgi[\d.]*(\.exe)?|restjavad|tomcat[\d.]*(\.exe)?|sqlservr\.exe|postgres|mysqld|mariadbd|puma|unicorn|unicorn_rails|passenger|java(\.exe)?|node(\.exe)?|bun(\.exe)?|deno(\.exe)?|php(\.exe)?|ruby(\.exe)?)$/i
 | not (ParentBaseFileName=/^java(\.exe)?$/i AND CommandLine=/Tanium\s*Client[\/\\]extensions[\/\\]comply[\/\\]runtime_support[\/\\]/i)
 | (
     CommandLine=/(?i)(\bwhoami\b|\bnltest\b|\bsc(\.exe)?\s+query\b|\bnet(\.exe)?\s+(user|group|localgroup)\b|\b(?:cat|head|tail|more|less|grep|awk|sed|cut|base64)\b[^\r\n;&|]{0,120}\/etc\/(?:passwd|shadow)|\bcertutil\b|\bbitsadmin\b|\binvoke-webrequest\b|\biwr\s+https?:|-enc(?:odedcommand)?\s|\bbase64\b|\/dev\/tcp\/|\b(?:nc|ncat|socat)\s|\bmkfifo\b|(?:^|[\s\/])(?:bash|sh)\s+-i\s*(?:>&|2>&1|<&|\|)|\bchmod\s+\+x\b|\b(?:python3?|perl|ruby)\s+-[ce]\s|\bphp\s+-r\s|169\.254\.169\.254|169\.254\.170\.2|(?:^|[^\d])28520391(?:66|70)(?:[^\d]|$)|0xa9fe(?:a9fe|aa02)|0xa9\.0xfe\.0xa9\.0xfe|0251\.0376\.0251\.0376|169\.254\.43518|::ffff:a9fe:a9fe|fd00:ec2::254|oast\.(?:live|fun|me|pro|site|online)|interact\.sh|dnslog\.cn|webhook\.site)/

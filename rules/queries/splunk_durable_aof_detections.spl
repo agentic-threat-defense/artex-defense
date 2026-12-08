@@ -130,7 +130,7 @@ index=endpoint OR index=linux OR index=sysmon
     1, 0
   )
 | eval web_parent_shell=if(
-    match(parent_lc, "(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$")
+    match(parent_lc, "(^|[/\\\\])(nginx(\\.exe)?|apache[0-9.]*(\\.exe)?|httpd(\\.exe)?|tomcat[0-9.]*(\\.exe)?|w3wp\\.exe|restjavad|sqlservr\\.exe|postgres|mysqld|mariadbd|php-fpm[0-9.]*(\\.exe)?|php-cgi[0-9.]*(\\.exe)?|puma|unicorn(_rails)?|passenger|ruby(\\.exe)?|node(\\.exe)?|bun(\\.exe)?|deno(\\.exe)?|php(\\.exe)?|java(\\.exe)?)$")
     AND match(proc_lc, "(^|[/\\\\])(sh|bash|dash|ash|zsh|python3?|perl|ruby|curl|wget|nc|ncat|cmd\\.exe|powershell\\.exe|pwsh(\\.exe)?)$")
     AND NOT match(cmd_str, "(?i)(--version|--help|logrotate|certbot|healthcheck)"),
     1, 0

@@ -118,11 +118,11 @@ DeviceNetworkEvents
 //        and scopes GCP metadata.google.internal exemption strictly to standalone curl/wget probes)
 DeviceProcessEvents
 | where Timestamp > ago(7d)
-| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh", "dash", "zsh")
 | where not(InitiatingProcessFileName in~ ("java.exe", "java") and ProcessCommandLine matches regex @"(?i)tanium.*client.*extensions.*comply.*runtime_support")
 | where not(ProcessCommandLine matches regex @"(?i)invoke-webrequest\s+.*https?://(?:127\.0\.0\.1|localhost)[:/]" and not(ProcessCommandLine matches regex @"[;|&`]|\$\("))
 | where
-    (InitiatingProcessFileName in~ ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "puma", "unicorn", "unicorn_rails", "passenger")
+    (InitiatingProcessFileName in~ ("w3wp.exe", "nginx", "nginx.exe", "httpd", "httpd.exe", "apache2", "php-fpm", "php-cgi", "php-cgi.exe", "restjavad", "tomcat", "tomcat.exe", "sqlservr.exe", "postgres", "mysqld", "mariadbd", "puma", "unicorn", "unicorn_rails", "passenger")
      or InitiatingProcessFileName matches regex @"(?i)^(php-fpm|php-cgi|apache|tomcat)[0-9.]+(\.exe)?$")
     or (InitiatingProcessFileName in~ ("java.exe", "java", "node.exe", "node", "bun.exe", "bun", "deno.exe", "deno", "php.exe", "php", "ruby.exe", "ruby")
         and (ProcessCommandLine has_any ("whoami", "nltest", "sc query", "Invoke-WebRequest", "base64", "encodedcommand", "/dev/tcp")
