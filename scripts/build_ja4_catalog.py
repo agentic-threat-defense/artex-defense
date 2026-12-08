@@ -189,8 +189,12 @@ def build_catalog(
             if ua and ua != "-":
                 ip_uas[ip][ua] += 1
 
-    # 2. Parse all PCAPs offline for TLS JA4 and HTTP JA4H
-    pcaps = sorted(pcap_dir.glob("*.pcap")) if pcap_dir.is_dir() else []
+    # 2. Parse all libpcap captures offline (`.pcap` and Azure Network Watcher `.cap`) for TLS JA4 and HTTP JA4H
+    pcaps = (
+        sorted(p for p in pcap_dir.iterdir() if p.is_file() and p.suffix.lower() in {".pcap", ".cap"})
+        if pcap_dir.is_dir()
+        else []
+    )
     ja4_flows: collections.Counter[str] = collections.Counter()
     ja4_ips: dict[str, set[str]] = collections.defaultdict(set)
     ja4_snis: dict[str, set[str]] = collections.defaultdict(set)
@@ -420,7 +424,7 @@ def main() -> None:
         default=None,
         help="Optional sensor pull directory containing `pcap/` and optional `nginx/access.log`.",
     )
-    parser.add_argument("--pcap-dir", type=Path, default=None, help="Directory of `.pcap` files (overrides capture_dir/pcap).")
+    parser.add_argument("--pcap-dir", type=Path, default=None, help="Directory of libpcap `.pcap`/`.cap` files (overrides capture_dir/pcap).")
     parser.add_argument("--access-log", type=Path, default=None, help="Optional Nginx/Apache combined access log.")
     parser.add_argument("--patterns-json", type=Path, default=None, help="Optional override for `ja4_agentic_patterns.json`.")
     parser.add_argument("--extra-tls-port", type=int, action="append", default=[], help="Additional destination TCP port(s) to inspect for TLS ClientHello.")

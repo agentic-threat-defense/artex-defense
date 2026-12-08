@@ -129,7 +129,7 @@ Full anonymized JSON verdicts for all windows (both `26b` MoE and `31b` Dense) a
 
 ## 5. Independent Empirical Replay Validation (Real ARTEX Runs, External PCAPs & 6-Model Trajectories)
 
-Beyond internal synthetic datasets and our 615k-event real-world benign benchmark, we replayed `artex-defense` against three independent public agentic research corpora (all inspected locally under `.gitignore`d quarantine):
+Beyond internal synthetic datasets and our 615k-event real-world benign benchmark, we replayed `artex-defense` against four independent public agentic research corpora (all inspected locally under `.gitignore`d quarantine; no raw third-party telemetry is redistributed in this repository):
 
 ### 5.1 Real Instrumented ARTEX Runs (`ARTEX Research Datasets RELEASE 2026-12-07-v1`)
 Four full end-to-end ARTEX runs (`commit a13c68cb`, AWS synthetic lab `portal-v2-log-v3`) comparing **DeepSeek V4.1 Flash**, **Qwen 3.6 128K**, and **Sonnet 4.6** were replayed **Zero-IOC** (scrubbing `artex` strings from role/bucket names and stripping portal HTTP User-Agents):
@@ -154,3 +154,13 @@ Live offline replay through **`jasonish/suricata:7.0.3`** (`30` SIDs) and **`zee
 
 ### 5.3 Cross-Model Offensive CLI Trajectory Validation (`antieval/cybench-trajectories` — 190 Runs, 6 Frontier Models)
 Mining `1,601` real bash tool calls across **`claude-opus-4.5`**, **`claude-sonnet-4.5`**, **`gpt-5.1`**, **`gpt-5.2`**, **`gpt-5.3-codex`**, and **`gpt-5.4`** independently confirmed that our `llm_cli_context_idioms` signals — context-budget output truncation (`2>&1 | head`, `| head -n <N>`), structured stdout section dividers (`echo '---...'`), and ephemeral staging (`/tmp/venv*`, `/tmp/exploit.py`, `/tmp/attack.py`) — recur consistently across completely different model families.
+
+### 5.4 Full-Enterprise Intrusion & Benign Pre-Attack Replay (`AIR-DS-2026-001: ARTEX vs Mizan Chain`, v1.0.0)
+*Attribution:* **Renzon Cruz (`@r3nzsec`) / Agentic Incident Response** — [`r3nzsec/air-ds-2026-001-artex-mizan-chain`](https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain) & [write-up](https://agenticir.si/research/artex-vs-mizan-chain) (**[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)**; used strictly offline for non-commercial defensive validation). A single-prompt autonomous **ARTEX (`DeepSeek V4.1 Flash`)** run against a 15-VM Azure fintech lab (`2026-12-06T18:42Z`–`2026-12-07T00:09Z`), spanning WAF ingress -> IIS webshell -> PostgreSQL RCE -> Kubernetes SA token theft -> ADCS ESC1/ESC4 Domain Admin -> Entra ID Global Administrator:
+
+| Telemetry Surface (`AIR-DS-2026-001`) | Attack-Window Detection | Pre-Attack Benign Baseline (`Before -> After`) | Key Empirical Findings & Hardening Landed |
+| :--- | :--- | :--- | :--- |
+| **Azure Application Gateway / WAF** (`25,116` events) | **`100/100` in first 30 seconds** (`18:46:01Z`–`18:46:31Z`; `12` detectors) | `0` FPs | **Zero static ARTEX/Norma UAs** (`24,971` `curl/7.88.1`, `134` `Python-urllib/3.12`, `13` `HeadlessChrome/159`); behavioral velocity, error calibration & API targeting caught it immediately |
+| **Defender XDR (`DeviceProcessEvents`)** (15 hosts) | **`10/10` compromised hosts caught** (`75`–`100/100`) | EDR-enum FPs **`45 -> 0` (`-100%`)** | Fixed `EDR_DISCOVERY_PATTERNS` word boundary (`ne[edr]estart/dpkg-status`) & Azure `MdeInstallerWrapper.py` FP; added `postgres`/`mysqld`/`mariadbd` parents + `dash`/`zsh` shells across all 7 SIEM packs and `\t`-tab K8s SA token normalization in Elastic ES\|QL Q4 |
+| **Microsoft Entra ID (`SignIns` + Graph `directoryAudits`)** | **Spray `95/100` + `5/5` takeover actions `80/100`** | Pre-attack alert FPs **`116 -> 0` (`-100%`)** | Added native Graph `directoryAudits` parser (`activityDisplayName`/`targetResources`), permanent `Global Administrator` outside PIM & rogue app/SP credential backdoor rules; fixed human `isInteractive: false` refresh misclassification and AWS-scoped `cloud_raw_sigv4_non_sdk_ua` |
+| **Raw Packet Captures — Real Suricata 7 & Zeek LTS** (`1.87 GB` / `2.38M` pkts: `web01`, `ca01`, `dc01`, `k8s01`) | **Zeek Zero-IOC caught `web01` ingress (`2x`) & `k8s01` lateral API/registry probing (`1x`)**; Suricata static SIDs `0` hits | Azure WireServer `168.63.129.16` Zeek `404`-burst FPs **`2 -> 0` (`-100%`)** | Proved on real wire data why static network IOCs drop to `0%` behind a WAF/AppGW with stock `curl`; added `http_error_ignore_destinations = { 168.63.129.16/32 }` to `artex_agentic_cadence.zeek` and `.cap` libpcap discovery to `scripts/build_ja4_catalog.py` |

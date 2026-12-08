@@ -217,3 +217,29 @@ def test_ja4_catalog_runtime_reference_inference() -> None:
         ja4_c_map=ja4_c_map,
     )
     assert conf_leg == "structural" and "legacy" in lbl_leg.lower()
+
+
+def test_ja4_catalog_builder_reads_cap_extension(tmp_path: Path) -> None:
+    """Azure Network Watcher and tcpdump `.cap` libpcap files are discovered alongside `.pcap`."""
+    pcap_dir = tmp_path / "azure_caps"
+    pcap_dir.mkdir()
+    ch = _build_tls_client_hello(
+        ciphers=[0x1301, 0x1302, 0x1303, 0xC02F],
+        supported_ver=0x0304,
+        sni="portal.example.test",
+        alpn="h2",
+    )
+    _write_pcap(pcap_dir / "pcap-20261206T1848Z-web01.cap", [("198.51.100.77", 54321, "203.0.113.8", 443, ch)])
+    out_json = tmp_path / "cap_db.json"
+    out_md = tmp_path / "cap_db.md"
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--pcap-dir", str(pcap_dir), "--out-json", str(out_json), "--out-md", str(out_md)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    assert data["pcaps_scanned"] == 1
+    assert data["totals"]["tls_client_hellos"] == 1
+    assert "198.51.100.77" not in out_json.read_text(encoding="utf-8")

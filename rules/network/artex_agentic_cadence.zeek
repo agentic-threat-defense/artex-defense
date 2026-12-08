@@ -73,6 +73,9 @@ export {
     const zscaler_zen_subnets: set[subnet] = {} &redef;
     # Separate allowlist for authorized web/vuln scanners exempt from HTTP 4xx burst notices
     const http_error_ignore_sources: set[subnet] = {} &redef;
+    # Cloud host-fabric metadata endpoints (e.g., Azure WireServer 168.63.129.16) that return 404 bursts to VM agents
+    # Do NOT add 169.254.169.254 here — IMDS path probing bursts are valuable attacker signals.
+    const http_error_ignore_destinations: set[subnet] = { 168.63.129.16/32 } &redef;
     # Populate with internal Go reverse/forward proxies (Caddy, Traefik, Go httputil) that legitimately re-serialize headers
     const trusted_go_reverse_proxies: set[subnet] = {} &redef;
     # Ignore purely internal RFC1918/Site::local_nets traffic on ports 8787-8890/18899 (e.g., internal RStudio Server)
@@ -134,8 +137,8 @@ event zeek_init()
 
 event http_reply(c: connection, version: string, code: count, reason: string)
     {
-    # Count client-side 4xx errors only (exclude 5xx upstream outages and benign static assets)
-    if ( code >= 400 && code < 500 && ! (c$id$orig_h in http_error_ignore_sources) )
+    # Count client-side 4xx errors only (exclude 5xx upstream outages, cloud host fabric, and benign static assets)
+    if ( code >= 400 && code < 500 && ! (c$id$orig_h in http_error_ignore_sources) && ! (c$id$resp_h in http_error_ignore_destinations) )
         {
         local uri = "";
         if ( c?$http && c$http?$uri )
