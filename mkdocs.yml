@@ -84,6 +84,7 @@ nav:
       - Quarantine & Evidence SOP: quarantine_sop.md
   - Research & Provenance:
       - AOF Detection Capabilities & Field Results: aof_detection_capabilities_demo.md
+      - Non-ARTEX AOF Technical Profiles: non_artex_aof_profiles.md
       - References & Acknowledgments: REFERENCES_AND_ACKNOWLEDGMENTS.md
       - Public Advisories Corpus (2026-11): intel_corpus/artex_public_advisories_2026_11.md
       - Real-World Uncurated Benchmark (615k Events): real_world_benign_benchmark.md

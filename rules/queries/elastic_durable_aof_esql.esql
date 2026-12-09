@@ -34,17 +34,25 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-iis.access-*, logs-azure.ap
 | EVAL path_raw = TO_LOWER(COALESCE(TO_STRING(url.path), TO_STRING(url.original), "")),
        path_low = MV_FIRST(SPLIT(path_raw, "?")),
        full_low = TO_LOWER(COALESCE(TO_STRING(url.original), TO_STRING(url.path), "")),
+       host_low = TO_LOWER(COALESCE(TO_STRING(url.domain), TO_STRING(destination.domain), "")),
        method_up = TO_UPPER(COALESCE(TO_STRING(http.request.method), "GET")),
        status_num = TO_INTEGER(http.response.status_code)
 | WHERE NOT path_low RLIKE ".*\\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|map)"
+  AND method_up != "CONNECT"
 | EVAL is_spec = path_low LIKE "*/openapi.json*"
               OR path_low LIKE "*/swagger*"
-              OR path_low LIKE "*/api-docs*",
+              OR path_low LIKE "*/api-docs*"
+              OR path_low LIKE "*/.claude/*"
+              OR path_low LIKE "*/.well-known/mcp*"
+              OR path_low RLIKE ".*/(mcp|sse)(/.*)?",
        is_write = method_up IN ("POST", "PUT", "PATCH", "DELETE")
               AND NOT path_low RLIKE ".*/(graphql|search|query|filter|login|oauth|token|collect)(/.*)?",
-       is_4xx = status_num >= 400 AND status_num < 500,
+       is_4xx = status_num >= 400 AND status_num < 500 AND status_num != 407,
        is_2xx = status_num >= 200 AND status_num < 300,
-       is_ssrf = full_low LIKE "*169.254.169.254*"
+       // Exclude explicit-proxy SDK checks where Host itself IS 169.254.169.254 / metadata.google.internal.
+       is_direct_proxy_imds = host_low RLIKE "(169\\.254\\.169\\.254|169\\.254\\.170\\.2|100\\.100\\.100\\.200|metadata\\.google\\.internal)\\.?",
+       is_ssrf = NOT is_direct_proxy_imds AND (
+                 full_low LIKE "*169.254.169.254*"
               OR full_low LIKE "*169.254.170.2*"
               OR full_low LIKE "*100.100.100.200*"
               OR full_low LIKE "*metadata.google.internal*"
@@ -62,6 +70,7 @@ FROM logs-nginx.access-*, logs-apache.access-*, logs-iis.access-*, logs-azure.ap
               OR full_low LIKE "*%2f2852039166*"
               OR full_low LIKE "*%2f2852039170*"
               OR full_low RLIKE "(.*[/:@=?#\\&])?(2852039166|2852039170)([/:?#\\&].*)?"
+              )
 | STATS
     total_reqs = COUNT(*),
     distinct_paths = COUNT_DISTINCT(path_low),

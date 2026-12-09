@@ -152,7 +152,7 @@ Immediately snapshot the clean baseline **before** running any test traffic (do 
    python3 ./lab/kvm/benign_replay.py --target 10.20.0.10 --mode enterprise_all
    ```
 2. **Run Your Controlled Detection Test** (e.g., synthetic behavioral replay, `lab/kvm/run_falsification.py`, or an authorized local-LLM test harness on `VLAN 10` pointed at `10.20.0.10`).
-3. **Run the Automated Elastic ES\|QL Scorecard** (auto-discovers existing streams/indices and runs `Durable Q1/Q2/Q4/Q6`, `PassiveFlow P1–P4`, and `Rolling30d B3/B4` directly from `rules/queries/`):
+3. **Run the Automated Elastic ES\|QL Scorecard** (auto-discovers existing streams/indices and runs `Durable Q1/Q2/Q4/Q6`, `PassiveFlow P1–P6`, and `Rolling30d B3/B4` directly from `rules/queries/`):
    ```bash
    python3 ./lab/kvm/multi-vlan-range/scripts/scorecard.py \
      --es-url http://10.99.0.10:9200 \

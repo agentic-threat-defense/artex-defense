@@ -157,7 +157,7 @@ def main() -> None:
 
     packs = [
         ("Durable", args.rules_dir / "elastic_durable_aof_esql.esql", {"1.", "2.", "4.", "6."}),
-        ("PassiveFlow", args.rules_dir / "elastic_passive_flow_zero_ioc.esql", {"P1.", "P2.", "P3.", "P4."}),
+        ("PassiveFlow", args.rules_dir / "elastic_passive_flow_zero_ioc.esql", {"P1.", "P2.", "P3.", "P4.", "P5.", "P6."}),
         ("Rolling30d", args.rules_dir / "rolling_baselines_elastic_esql.esql", {"B3.", "B4."}),
     ]
 

@@ -734,7 +734,9 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
     for doc_name in ("index.md", "ROADMAP.md", "LAB_EVALUATION_GUIDE.md"):
         dtxt = (docs_root / doc_name).read_text(encoding="utf-8")
         assert str(suri_sids) in dtxt, f"docs/{doc_name}: Suricata SID count out of sync (expected {suri_sids})"
-        assert str(zeek_notices) in dtxt, f"docs/{doc_name}: Zeek notice count out of sync (expected {zeek_notices})"
+        assert re.search(rf"\b{zeek_notices}\s+Zeek\b", dtxt), (
+            f"docs/{doc_name}: Zeek notice count out of sync (expected '{zeek_notices} Zeek')"
+        )
 
     # 9. Post-compromise EDR parity across SentinelOne, MDE KQL, CrowdStrike LogScale CQL, and Elastic EQL/ES|QL
     #    (Fileless /memfd:, [kworker/ masquerading, volatile /tmp SUID, FRP/NPS tunnels, LSASS/SAM dump, & machine-identity harvest)
@@ -786,3 +788,47 @@ def test_repo_wide_query_and_doc_semantic_hygiene() -> None:
     # 10. FBI / IC3 I-120526-PSA & Countershift automated-containment matrix present in defensive guidance
     guidance = (docs_root / "aof_defensive_guidance.md").read_text(encoding="utf-8")
     assert "I-120526-PSA" in guidance and "Countershift" in guidance and "Lane 1" in guidance and "Lane 2" in guidance
+
+
+def test_elastic_passive_flow_zero_ioc_and_field_hardenings() -> None:
+    """Verify P1-P6 Zero-IOC ES|QL pack, Q1 explicit-proxy IMDS guard, and Zeek IMDS DNS rebinding hygiene."""
+    pf_raw = (RULES_ROOT / "queries" / "elastic_passive_flow_zero_ioc.esql").read_text(encoding="utf-8")
+    pf_code = "\n".join(ln for ln in pf_raw.splitlines() if not ln.lstrip().startswith("//"))
+
+    assert 'RLIKE "(?i)' not in pf_code and "(?:" not in pf_code and "(?<!" not in pf_code
+    for rlike_pat in re.findall(r'RLIKE\s+"((?:\\.|[^"\\])*)"', pf_code):
+        for bad_op in ("|&", "<&", ">&", "&&", "|)", '\\"'):
+            assert bad_op not in rlike_pat, f"Unsafe Lucene RegExp construct {bad_op!r} inside P1-P6 RLIKE: {rlike_pat}"
+
+    for marker in ("P1. [PASSIVE FLOW]", "P2. [ENCRYPTED TLS]", "P3. [PASSIVE FLOW", "P4. [ENCRYPTED TLS", "P5. [PASSIVE FLOW", "P6. [PASSIVE DNS]"):
+        assert marker in pf_raw, f"Missing passive-flow ES|QL section: {marker}"
+
+    # P1 field-tuned invariants: mid-stream reversal guard, fleet cap, causal first_out >= first_in, infra ports
+    assert "sport_num >= 1024" in pf_code
+    assert "out_internal_hosts <= 50" in pf_code
+    assert "first_out >= first_in" in pf_code
+    assert '"10050", "10051"' in pf_code
+
+    # P4 field-tuned invariants: single-upload outlier cap, optional Chromium h2 exclusion, Microsoft GCC TLDs
+    assert "growth_ratio <= 50.0" in pf_code
+    assert "fwd_b <= 524288" in pf_code
+    assert "t13d(151[3-7]|171[2-5]|131[1-3])h2_" in pf_raw
+    assert r"microsoft\\.(com|us)" in pf_code and r"sharepoint\\.(com|us)" in pf_code and r"usgovcloudapi\\.net" in pf_code
+
+    # P5 & P6 invariants: Burp-proof inbound-triggered OAST (incl. multi-label prefix) & multi-cloud IMDS DNS allowlist
+    assert "inbound_triggered_oast_egress" in pf_code and "oast_events >= 1" in pf_code and "inbound_events >= 1" in pf_code
+    assert r"(.*\\.)?[a-z0-9_\\-]{12,}" in pf_code, "P5 must match prefixed multi-label OAST subdomains (e.g., ssrf.<id>.oast.live)"
+    assert "zero_ioc_imds_dns_rebinding" in pf_code
+    for cloud_imds in (r"api\\.metadata\\.cloud\\.ibm\\.com", r"ns\\-gcp\\-private\\.googledomains\\.com", r"metadata\\.google\\.internal"):
+        assert cloud_imds in pf_code, f"P6 missing verified cloud IMDS allowlist entry: {cloud_imds}"
+
+    # Q1 explicit-proxy IMDS SDK guard + /.claude /mcp /sse recon
+    q1 = (RULES_ROOT / "queries" / "elastic_durable_aof_esql.esql").read_text(encoding="utf-8")
+    assert "is_direct_proxy_imds" in q1 and "status_num != 407" in q1 and "/.claude/*" in q1
+
+    # Zeek IMDS DNS rebinding + bare /.claude/ probe
+    zeek = (RULES_ROOT / "network" / "artex_agentic_cadence.zeek").read_text(encoding="utf-8")
+    assert "IMDS_DNS_Rebinding" in zeek and "event dns_A_reply(" in zeek
+    assert "api\\.metadata\\.cloud\\.ibm\\.com" in zeek and "ns-gcp-private\\.googledomains\\.com" in zeek
+    assert r"\.claude($|\/)" in zeek
+

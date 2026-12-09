@@ -7,13 +7,15 @@
 //   exposed AOF consoles churning daily (AntiFox median host life = 0 days,
 //   PentAGI = 2 days, ARTEX = 16 days). Static IP blocklists decay in hours,
 //   and TLS 1.3 conceals payloads without SSL interception.
-//   These 4 join-free ES|QL queries operate purely on network flow metadata
-//   (Zeek conn/ssl, YAF/IPFIX, Firewall/NetFlow, optional WAF ingress) with
-//   ZERO SSL decryption and ZERO static IOCs:
-//     P1. Bi-Directional Perimeter Flip (Inbound Prober -> Outbound Callback)
+//   These 6 join-free ES|QL queries operate purely on network flow & passive
+//   DNS metadata (Zeek conn/ssl/dns, YAF/IPFIX, Firewall/NetFlow, optional WAF
+//   ingress) with ZERO SSL decryption and ZERO static IOCs:
+//     P1. Bi-Directional Perimeter Flip (Pure-SYN Inbound -> Causal Outbound)
 //     P2. Raw-IP TLS Fatal Alert (5-16B, no SNI) -> SNI Retry to Same Ext IP
 //     P3. Multi-Host Sudden Fan-In to First-Seen Rare External IP (30d Rolling)
 //     P4. Encrypted Growing-Context ("Sawtooth") Outbound TLS Turn Pattern
+//     P5. Inbound-Triggered OAST Egress ("P1 for OAST" — Burp-Proof SSRF/RCE)
+//     P6. Zero-IOC Cloud IMDS DNS Rebinding (Any Non-Cloud FQDN -> 169.254.169.254)
 //
 // HOW TO USE IN ELASTIC DISCOVER / ELASTIC SECURITY RULES:
 //   - Keep your Data View's auto-generated `FROM ...` line and paste starting
@@ -51,16 +53,21 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*, logs-azure.a
            "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
        ),
        proto_low = TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")),
+       sport_num = COALESCE(TO_INTEGER(source.port), 0),
        dport_str = COALESCE(TO_STRING(destination.port), ""),
        rev_bytes = COALESCE(TO_LONG(destination.bytes), TO_LONG(0)),
        status_num = COALESCE(TO_INTEGER(http.response.status_code), 0),
-       is_inbound = NOT src_is_priv AND (dst_is_priv OR http.response.status_code IS NOT NULL),
+       is_infra_port = dport_str IN ("53", "123", "25", "179", "43", "88", "104", "135", "389", "445", "464", "636", "3268", "3269", "8089", "9997", "10050", "10051"),
+       // Require ephemeral source.port >= 1024 on network flows to drop YAF/NetFlow active-timeout mid-stream reversals (e.g., 443 -> 57204)
+       is_client_init = sport_num >= 1024 OR http.response.status_code IS NOT NULL,
+       is_inbound = NOT src_is_priv AND (dst_is_priv OR http.response.status_code IS NOT NULL) AND is_client_init AND NOT is_infra_port,
        is_outbound = src_is_priv
                  AND destination.ip IS NOT NULL
                  AND NOT dst_is_priv
                  AND proto_low IN ("tcp", "6")
+                 AND sport_num >= 1024
                  AND rev_bytes > 0
-                 AND NOT dport_str IN ("53", "123", "25", "179", "43"),
+                 AND NOT is_infra_port,
        ext_ip = CASE(is_inbound, TO_STRING(source.ip), is_outbound, TO_STRING(destination.ip), null),
        int_host = CASE(is_outbound, TO_STRING(source.ip), null),
        out_sni = CASE(is_outbound, COALESCE(TO_STRING(tls.client.server_name), ""), null)
@@ -73,6 +80,7 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*, logs-azure.a
     out_bytes_sent = SUM(COALESCE(TO_LONG(source.bytes), TO_LONG(0))) WHERE is_outbound,
     out_bytes_recv = SUM(rev_bytes) WHERE is_outbound,
     first_in = MIN(@timestamp) WHERE is_inbound,
+    first_out = MIN(@timestamp) WHERE is_outbound,
     last_out = MAX(@timestamp) WHERE is_outbound,
     sample_internal_hosts = VALUES(int_host) WHERE is_outbound,
     out_ports = VALUES(dport_str) WHERE is_outbound,
@@ -80,7 +88,9 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*, logs-azure.a
   BY ext_ip
 | WHERE in_events >= 5
   AND out_flows >= 1
-  AND last_out >= first_in
+  // Cap fleet-wide SaaS/M365/EDR cloud VIPs (thousands of hosts) and require causal flip (first_out >= first_in)
+  AND out_internal_hosts <= 50
+  AND first_out >= first_in
 | EVAL detection = "zero_ioc_bidirectional_perimeter_flip"
 | SORT out_internal_hosts DESC, out_flows DESC, in_4xx DESC
 | LIMIT 100
@@ -221,14 +231,18 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
       "169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"
     )
 | EVAL sni = TO_LOWER(COALESCE(TO_STRING(tls.client.server_name), "")),
+       // Optional JA4 desktop-browser guard (uncomment if your cluster maps `tls.client.ja4` or `tls.ja4`):
+       // ja4_str = COALESCE(TO_STRING(tls.client.ja4), ""),
        fwd_b = COALESCE(TO_LONG(source.bytes), TO_LONG(0)),
        rev_b = COALESCE(TO_LONG(destination.bytes), TO_LONG(0)),
        bucket = DATE_TRUNC(15 minutes, @timestamp),
        minute_in_bucket = DATE_EXTRACT("minute_of_hour", @timestamp) % 15,
        is_second_half = minute_in_bucket >= 7
-| WHERE fwd_b >= 400 AND fwd_b <= 2097152
+| WHERE fwd_b >= 400 AND fwd_b <= 524288
   AND rev_b >= 200 AND rev_b <= 262144
-  AND NOT sni RLIKE ".*\\.(microsoft\\.com|windows\\.net|azure\\.com|microsoftonline\\.com|office\\.com|office365\\.com|googleapis\\.com|amazonaws\\.com|ubuntu\\.com|digicert\\.com)"
+  // Optional JA4 desktop Chromium/Safari HTTP/2 browser exclusion (uncomment with `ja4_str` above):
+  // AND NOT ja4_str RLIKE "t13d(151[3-7]|171[2-5]|131[1-3])h2_.*"
+  AND NOT sni RLIKE ".*\\.(microsoft\\.(com|us)|microsoft|windows\\.(net|us)|azure\\.(com|us)|microsoftonline\\.(com|us)|office\\.(com|us)|office365\\.(com|us)|sharepoint\\.(com|us)|svc\\.ms|aadrm\\.com|dynamics\\.com|visualstudio\\.com|msn\\.com|live\\.com|bing\\.com|zscaler\\.(com|net)|zscloud\\.net|zscalerone\\.net|zscalertwo\\.net|googleapis\\.com|google\\.com|googlevideo\\.com|gstatic\\.com|doubleclick\\.net|amazonaws\\.com|api\\.aws|usgovcloudapi\\.net|oraclegovcloud\\.com|cloudfront\\.net|akamaiedge\\.net|akamai\\.net|fastly\\.net|cloudflare\\.com|ubuntu\\.com|digicert\\.com|apple\\.com|cdn\\-apple\\.com|icloud\\.com|instagram\\.com|cdninstagram\\.com|facebook\\.com|amazon\\.com|amazonvideo\\.com|amazon\\-adsystem\\.com|newrelic\\.com|twistlock\\.com|taboola\\.com|intergient\\.com)"
 | STATS
     turns = COUNT(*),
     min_out = MIN(fwd_b),
@@ -248,13 +262,90 @@ FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-netflow-*
        avg_in = ROUND(avg_in_raw, 1),
        growth_ratio = ROUND(max_out * 1.0 / GREATEST(min_out, 1), 2),
        temporal_growth = ROUND(second_half_avg / GREATEST(first_half_avg, 1.0), 2)
-| WHERE turns >= 5 AND turns <= 60
+| WHERE turns >= 6 AND turns <= 60
   AND distinct_out_sizes >= 4
   AND first_half_turns >= 2 AND second_half_turns >= 2
-  AND growth_ratio >= 3.0
+  // Gradual context ramp (3x-50x); caps 500x-4000x 1-shot file/photo upload outliers
+  AND growth_ratio >= 3.0 AND growth_ratio <= 50.0
   AND temporal_growth >= 1.5
   AND max_out >= 2000
   AND avg_in <= 65536.0
 | EVAL detection = "zero_ioc_encrypted_tls_sawtooth_egress"
 | SORT temporal_growth DESC, growth_ratio DESC
+| LIMIT 100
+
+
+// ============================================================================
+// P5. [PASSIVE FLOW + DNS/TLS] Inbound-Triggered OAST Egress ("P1 for OAST")
+//     - Solves enterprise Burp Suite / AppSec pentester OAST alert fatigue:
+//       workstations polling `oast.*`/`interact.sh` never receive inbound
+//       external TCP connections right before egressing; SSRF/RCE victims DO!
+//     - Requires: (1) pre-NAT internal host hitting a >=12-char interaction
+//       subdomain of `oast.*`/`interact.sh`/`dnslog.cn`, AND (2) inbound
+//       external TCP traffic to that exact internal host in the same 15m window.
+// ============================================================================
+FROM logs-network_traffic.flow-*, logs-zeek.conn-*, logs-zeek.ssl-*, logs-zeek.dns-*, logs-netflow-*
+| WHERE @timestamp >= NOW() - 24 hours
+  AND source.ip IS NOT NULL
+  AND destination.ip IS NOT NULL
+| EVAL src_is_priv = CIDR_MATCH(
+           TO_IP(source.ip),
+           "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+       ),
+       dst_is_priv = CIDR_MATCH(
+           TO_IP(destination.ip),
+           "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+       ),
+       proto_low = TO_LOWER(COALESCE(TO_STRING(network.transport), "tcp")),
+       oast_domain = TO_LOWER(COALESCE(TO_STRING(tls.client.server_name), TO_STRING(dns.question.name), "")),
+       is_oast_egress = src_is_priv
+                    AND oast_domain RLIKE "(.*\\.)?[a-z0-9_\\-]{12,}\\.(oast\\.(live|fun|me|pro|site|online)|interact\\.sh|dnslog\\.cn)\\.?",
+       is_ext_inbound = NOT src_is_priv
+                    AND dst_is_priv
+                    AND proto_low IN ("tcp", "6"),
+       internal_host = CASE(is_oast_egress, TO_STRING(source.ip), is_ext_inbound, TO_STRING(destination.ip), null),
+       ext_prober = CASE(is_ext_inbound, TO_STRING(source.ip), null)
+| WHERE internal_host IS NOT NULL
+| STATS
+    oast_events = COUNT(*) WHERE is_oast_egress,
+    inbound_events = COUNT(*) WHERE is_ext_inbound,
+    first_in = MIN(@timestamp) WHERE is_ext_inbound,
+    last_oast = MAX(@timestamp) WHERE is_oast_egress,
+    oast_domains = VALUES(oast_domain) WHERE is_oast_egress,
+    inbound_probers = VALUES(ext_prober) WHERE is_ext_inbound
+  BY internal_host, bucket = DATE_TRUNC(15 minutes, @timestamp)
+| WHERE oast_events >= 1
+  AND inbound_events >= 1
+  AND last_oast >= first_in
+| EVAL detection = "inbound_triggered_oast_egress"
+| SORT oast_events DESC, inbound_events DESC
+| LIMIT 100
+
+
+// ============================================================================
+// P6. [PASSIVE DNS] Zero-IOC Cloud IMDS DNS Rebinding & SSRF Resolution
+//     - Catches ANY attacker-owned domain resolving to cloud IMDS IPs
+//       (`169.254.169.254`, `169.254.170.2`, `100.100.100.200`), not just
+//       known wildcard DNS providers (`nip.io`/`sslip.io`).
+//     - Excludes verified official cloud metadata FQDNs (AWS, GCP, Azure,
+//       IBM Cloud VPC `api.metadata.cloud.ibm.com`, Google Private Access
+//       `ns-gcp-private.googledomains.com`, Tencent/Alibaba).
+// ============================================================================
+FROM logs-zeek.dns-*, logs-network_traffic.dns-*, logs-coredns-*
+| WHERE @timestamp >= NOW() - 7 days
+  AND dns.resolved_ip IS NOT NULL
+| EVAL qname_low = TO_LOWER(COALESCE(TO_STRING(dns.question.name), "")),
+       resolved_str = TO_STRING(dns.resolved_ip)
+| WHERE resolved_str IN ("169.254.169.254", "169.254.170.2", "100.100.100.200")
+  AND qname_low != ""
+  AND NOT qname_low RLIKE "(metadata|metadata\\.google\\.internal|instance\\-data|instance\\-data\\.ec2\\.internal|metadata\\.azure\\.internal|api\\.metadata\\.cloud\\.ibm\\.com|.*\\.metadata\\.cloud\\.ibm\\.com|ns\\-gcp\\-private\\.googledomains\\.com|metadata\\.tencentyun\\.com)\\.?"
+| STATS
+    resolutions = COUNT(*),
+    clients = VALUES(source.ip),
+    resolved_ips = VALUES(resolved_str),
+    first_seen = MIN(@timestamp),
+    last_seen = MAX(@timestamp)
+  BY qname_low
+| EVAL detection = "zero_ioc_imds_dns_rebinding"
+| SORT resolutions DESC
 | LIMIT 100

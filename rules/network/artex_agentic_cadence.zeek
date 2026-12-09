@@ -32,6 +32,7 @@ export {
         Agentic_ControlPlane_Or_Canary_URI,
         Go_MITM_Header_Reserialization,
         AI_MCP_Config_Or_Endpoint_Probe,
+        IMDS_DNS_Rebinding,
     };
 
     # Optional CyberStrikeAI ports (5001/tcp, 5002/tcp, 5003/tcp, 8082/tcp) can be appended via redef after baselining dev/proxy apps
@@ -63,9 +64,16 @@ export {
     const static_asset_uri_pattern: pattern =
         /(\/favicon\.ico|\.(png|jpe?g|gif|svg|ico|webp|avif|css|m?js|map|woff2?|ttf|eot|otf|webmanifest)(\?|$))/i &redef;
 
+    # Verified official cloud IMDS FQDNs legitimately resolving to 169.254.169.254 / 100.100.100.200
+    const legitimate_cloud_imds_fqdns: pattern =
+        /^(metadata|metadata\.google\.internal|instance-data|instance-data\.ec2\.internal|metadata\.azure\.internal|api\.metadata\.cloud\.ibm\.com|.*\.metadata\.cloud\.ibm\.com|ns-gcp-private\.googledomains\.com|metadata\.tencentyun\.com)\.?$/i &redef;
+
+    # Cloud IMDS target IPs watched for Zero-IOC DNS rebinding
+    const cloud_imds_ips: set[addr] = { 169.254.169.254, 169.254.170.2, 100.100.100.200 } &redef;
+
     # AI coding-assistant config files & MCP/model discovery URIs (require >=2 distinct URIs in 60s to avoid single-doc repo FPs)
     const ai_mcp_probe_uri_pattern: pattern =
-        /(^|\/)(\.claude\/settings(\.local)?\.json|claude_desktop_config\.json|\.cursor\/mcp\.json|\.cursorrules|\.windsurfrules|\.mcp\.json|mcp\.json|claude\.md|agents\.md|\.github\/copilot-instructions\.md|\.codex\/config\.toml|\.well-known\/(agent|mcp)\.json|\.well-known\/mcp($|\/|\?)|mcp($|\/|\?)|mcp-rest\/|sse($|\/|\?)|v1\/(models|assistants|chat\/completions|embeddings)|api\/(tags|ps)|gradio_api)/i &redef;
+        /(^|\/)(\.claude($|\/)|\.claude\/settings(\.local)?\.json|claude_desktop_config\.json|\.cursor\/mcp\.json|\.cursorrules|\.windsurfrules|\.mcp\.json|mcp\.json|claude\.md|agents\.md|\.github\/copilot-instructions\.md|\.codex\/config\.toml|\.well-known\/(agent|mcp)\.json|\.well-known\/mcp($|\/|\?)|mcp($|\/|\?)|mcp-rest\/|sse($|\/|\?)|v1\/(models|assistants|chat\/completions|embeddings)|api\/(tags|ps)|gradio_api)/i &redef;
 
     # Populate with corporate user-workstation & approved AI gateway subnets so commercial LLM alerts focus on Server/DMZ
     const approved_llm_sources: set[subnet] = {} &redef;
@@ -229,6 +237,19 @@ event dns_request(c: connection, msg: dns_msg, query: string, qtype: count, qcla
                 $msg=fmt("Unapproved host %s resolved commercial LLM API domain %s", c$id$orig_h, query),
                 $identifier=fmt("%s|dns_llm|%s", c$id$orig_h, query),
                 $suppress_for=30mins]);
+        }
+    }
+
+event dns_A_reply(c: connection, msg: dns_msg, ans: dns_answer, a: addr)
+    {
+    # Zero-IOC Cloud IMDS DNS rebinding: ANY non-official cloud FQDN resolving to 169.254.169.254 / 169.254.170.2 / 100.100.100.200
+    if ( a in cloud_imds_ips && |ans$query| > 0 && ! (legitimate_cloud_imds_fqdns in ans$query) )
+        {
+        NOTICE([$note=IMDS_DNS_Rebinding,
+                $conn=c,
+                $msg=fmt("Zero-IOC Cloud IMDS DNS rebinding: %s resolved to %s (client %s)", ans$query, a, c$id$orig_h),
+                $identifier=fmt("%s|imds_rebind|%s", c$id$orig_h, a),
+                $suppress_for=15mins]);
         }
     }
 
