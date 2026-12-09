@@ -1,0 +1,14 @@
+<network>
+  <name>artex-vlan99-mgmt</name>
+  <bridge name='virbr-mgmt99' stp='on' delay='0'/>
+  <!-- Out-of-band management & SIEM plane (host-only; no <forward> element) -->
+  <ip address='10.99.0.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='10.99.0.100' end='10.99.0.200'/>
+      <host mac='52:54:00:99:00:05' name='ctl01'  ip='10.99.0.5'/>
+      <host mac='52:54:00:99:00:10' name='siem01' ip='10.99.0.10'/>
+      <host mac='52:54:00:99:00:20' name='nsm01'  ip='10.99.0.20'/>
+      <host mac='52:54:00:99:00:30' name='llm01'  ip='10.99.0.30'/>
+    </dhcp>
+  </ip>
+</network>

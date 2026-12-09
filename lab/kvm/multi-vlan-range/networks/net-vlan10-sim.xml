@@ -1,0 +1,5 @@
+<network>
+  <name>artex-vlan10-sim</name>
+  <bridge name='virbr-sim10' stp='off' delay='0'/>
+  <!-- SECURITY INVARIANT: No <forward> and no host <ip> (pure L2 isolated bridge; zero WAN/LAN routing or proxy-ARP) -->
+</network>

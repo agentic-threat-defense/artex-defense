@@ -1,0 +1,5 @@
+<network>
+  <name>artex-vlan30-int</name>
+  <bridge name='virbr-int30' stp='off' delay='0'/>
+  <!-- SECURITY INVARIANT: No <forward> and no host <ip> (Internal app/DB/Phase-2 AD tier; unreachable directly from VLAN 10) -->
+</network>

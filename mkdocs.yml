@@ -80,6 +80,7 @@ nav:
       - Production Adaptation Pack: production_adaptation_pack.md
   - Labs & OpSec:
       - Live-Lab & Purple-Team Guide: LAB_EVALUATION_GUIDE.md
+      - Multi-VLAN KVM Lab Launch Guide: kvm_multi_vlan_lab_guide.md
       - Quarantine & Evidence SOP: quarantine_sop.md
   - Research & Provenance:
       - AOF Detection Capabilities & Field Results: aof_detection_capabilities_demo.md

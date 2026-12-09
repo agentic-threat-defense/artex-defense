@@ -41,3 +41,10 @@ python3 ./lab/kvm/run_falsification.py --model gemma4:26b --phases 1,2,3,4
 # 7. Always revert to clean-baseline (or auditd-ready) after every test run
 ./lab/kvm/lab-ctl.sh revert clean-baseline
 ```
+
+---
+
+## Multi-VLAN Isolated Range (`lab/kvm/multi-vlan-range/`)
+For larger multi-tier detection-engineering labs separating the test/replay zone (`VLAN 10`), DMZ web/WAF tier (`VLAN 20`), internal app/DB/Phase-2 AD tier (`VLAN 30`), and out-of-band Elastic SIEM + passive SPAN NSM sensor (`VLAN 99`), see:
+- **Kit files:** [`lab/kvm/multi-vlan-range/`](multi-vlan-range/README.md) (4 zero-`<forward>` libvirt XMLs, `fw01-nftables.conf`, `setup-span-mirror.sh`, `lab-range-ctl.sh`, and `scorecard.py`)
+- **Step-by-Step Launch Guide:** [`docs/kvm_multi_vlan_lab_guide.md`](../../docs/kvm_multi_vlan_lab_guide.md)

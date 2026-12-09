@@ -1,0 +1,5 @@
+<network>
+  <name>artex-vlan20-dmz</name>
+  <bridge name='virbr-dmz20' stp='off' delay='0'/>
+  <!-- SECURITY INVARIANT: No <forward> and no host <ip> (DMZ L2 segment routed exclusively via fw01) -->
+</network>

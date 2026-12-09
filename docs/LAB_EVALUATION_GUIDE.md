@@ -48,6 +48,7 @@ uv run artex-hunt host-triage --sanitize --out host_triage.json
 - **Live Nginx Edge Mitigation Proof:** `bash lab/docker-range/run-mitigation-proof.sh` — proves hardened edge rules drop stealth Chromium `200 OK` responses from `4 → 0` while preserving `4/4` benign browser UX (`0 FP`) and Risk `100` passive canary visibility
 - **Disposable Passive Internet Honey-Sensor Kit:** [lab/do-passive-sensor/README.md](../lab/do-passive-sensor/README.md) — zero-outbound static Nginx decoy + 4 passive `403` honey-routes + 24h rotating `tcpdump` PCAP ring + one-way read-only `pull-sensor-logs.sh`
 - **Field Results & Pacing Boundaries:** See [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md) for scrubbed wild-internet catches, real-Chromium low-and-slow pacing thresholds (`--bucket-seconds 120..1800`), and `false_positive_considerations`.
+- **Multi-VLAN KVM Defensive Lab Launch Guide:** Building a dedicated bare-metal Linux KVM (or Proxmox) detection lab with out-of-band Elastic SIEM, passive SPAN (`tc mirred` -> Zeek/Suricata/YAF), and automated ES\|QL scoring? Follow the step-by-step [Multi-VLAN KVM Lab Launch Guide](kvm_multi_vlan_lab_guide.md) backed by [`lab/kvm/multi-vlan-range/`](../lab/kvm/multi-vlan-range/README.md).
 
 ---
 
