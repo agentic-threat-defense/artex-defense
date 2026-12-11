@@ -1,7 +1,7 @@
 # First-Draft Delivery Package: ARTEX, AntiFox & Autonomous Agentic Threat Detection Framework
 
 > [!NOTE]
-> **Historical Point-in-Time Snapshot (`2026-11-21`):** Preserved for delivery provenance. For current rule/test counts and the latest multi-AOF guidance, see [README.md](../README.md), [ROADMAP.md](ROADMAP.md), and [aof_defensive_guidance.md](aof_defensive_guidance.md).
+> **Historical Point-in-Time Snapshot (`2026-11-21`):** Preserved for delivery provenance. For current rule/test counts and the latest multi-AOF guidance, see [README.md](../../README.md), [ROADMAP.md](../ROADMAP.md), and [aof_defensive_guidance.md](../aof_defensive_guidance.md).
 
 > **Status:** First Draft — Ready for Internal Review and Shadow-Mode SIEM Validation *(further testing, schema alignment, and threshold tuning will be required for live or custom production environments)*
 > **Classification / Provenance:** 100% Clean-Room Open-Source & Public Threat Intelligence (zero proprietary or internal data; zero unverified indicators)
@@ -41,8 +41,8 @@ To prevent single-author bias, every detection layer was validated against both 
 | **28-Dataset Multi-Surface Precision / Recall Eval** | **Precision `100.00%` \| Recall `100.00%`** (`TP=15, FP=0, TN=13, FN=0`) | `tests/test_eval_harness.py` |
 | **Zero-IOC Adversarial Evasion Proof** | **4 / 4** caught with **0 static IOC tokens** and **0 static reasons** | `tests/test_zero_ioc_evasion.py` |
 | **Adversarial Mutations, Forced Error Calibration & Noise Traps** | All mutations & error-forcing patterns caught; **0 FPs** (`AbnormalSecurity`, `Normalizer.exe`, Jenkins `java->bash`, `POST /cart`, UUID `404`s, laptop LLM) | `tests/test_adversarial_mutations.py` |
-| **Blind Out-of-Distribution Stress Test (Round 1 → Fixed)** | Exposed `4/8` FPs & `5/8` FNs → fixed to **`0/8` FPs \| `0/8` FNs** (RBA `alert` tier) | `docs/blind_stress_test_log.md` |
-| **Zero-Edit Held-Out Blind Generalization Test (Round 2)** | **`0/5` Benign FPs \| `0/5` Attack FNs** (evaluated with zero code edits allowed) | `docs/blind_stress_test_log.md` |
+| **Blind Out-of-Distribution Stress Test (Round 1 → Fixed)** | Exposed `4/8` FPs & `5/8` FNs → fixed to **`0/8` FPs \| `0/8` FNs** (RBA `alert` tier) | `docs/archive/blind_stress_test_log.md` |
+| **Zero-Edit Held-Out Blind Generalization Test (Round 2)** | **`0/5` Benign FPs \| `0/5` Attack FNs** (evaluated with zero code edits allowed) | `docs/archive/blind_stress_test_log.md` |
 | **Multi-Backend `pySigma` Compilation (16 Rules)** | **0 schema issues**; `16/16` Elastic ES\|QL, Lucene, KQL, CrowdStrike LogScale CQL, Splunk SPL; `5/5` MDE XDR, Sentinel ASIM, SentinelOne S1QL | `rules/queries/compiled_sigma/` |
 | **GTI Enterprise Livehunt & Retrohunt YARA** | Verified compiling cleanly on Google Threat Intelligence console | `rules/yara/` |
 | **Read-Only Operator Host Triage (`artex-hunt host-triage`)** | `CLEAN (0 findings)` on benign host; `6/6` forensic categories detected on simulated relay | `tests/test_host_triage.py` |
@@ -55,7 +55,7 @@ To prevent single-author bias, every detection layer was validated against both 
 ### Key Handoff Files
 1. **Production Schema Adaptation Pack (YAF Bidirectional IPFIX + Team Cymru + JA4X):** `docs/production_adaptation_pack.md`
 2. **SOC Shadow-Mode SIEM Validation Playbook:** `docs/soc_siem_validation_playbook.md`
-3. **Blind Stress-Test FP/FN Audit Trail:** `docs/blind_stress_test_log.md`
+3. **Blind Stress-Test FP/FN Audit Trail:** `docs/archive/blind_stress_test_log.md`
 4. **Compiled Multi-SIEM Rule Packs:** `rules/queries/compiled_sigma/` + hand-crafted packs (`elastic_ech_eql.eql`, `microsoft_mde_kql.kql`, `crowdstrike_logscale_cql.cql`, `sentinelone_s1ql.s1ql`)
 5. **External TI & Infrastructure Hunting Templates (GTI, Censys, Shodan, Hunt.io, Team Cymru, FoxIO JA4+, GreyNoise, YAF IPFIX):** `rules/intel_hunting/enterprise_intel_hunt_queries.md`
 6. **Network & Binary Rules:** `rules/network/artex_edge_and_harness.rules`, `rules/network/artex_agentic_cadence.zeek`, `rules/yara/`
