@@ -2,8 +2,9 @@
 
 [![CI](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/ci.yml)
 [![Docs](https://github.com/agentic-threat-defense/artex-defense/actions/workflows/docs.yml/badge.svg)](https://agentic-threat-defense.github.io/artex-defense/)
+[![Release](https://img.shields.io/github/v/release/agentic-threat-defense/artex-defense?label=release)](https://github.com/agentic-threat-defense/artex-defense/releases)
 
-**Documentation Portal:** [agentic-threat-defense.github.io/artex-defense](https://agentic-threat-defense.github.io/artex-defense/) (searchable guides, JA4+ Mermaid diagrams, and copy-ready SIEM/XDR queries).
+**Documentation Portal:** [agentic-threat-defense.github.io/artex-defense](https://agentic-threat-defense.github.io/artex-defense/) (searchable guides, JA4+ Mermaid diagrams, SOC triage playbooks, and copy-ready SIEM/XDR queries). | **Releases:** [GitHub Releases (`v0.3.0`)](https://github.com/agentic-threat-defense/artex-defense/releases)
 
 Offline detection engineering, log triage, and hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive tools (CyberStrikeAI, HexStrike, PentAGI, Cairn, Strix, DeepSeek Harness), plus behavioral parent-process and server-C2 hunts for dual-use personal AI agents (e.g., Hermes Agent).
 
@@ -16,10 +17,23 @@ Static strings from early advisories (`ArtexProbe`, realm headers, canary paths)
 
 ---
 
+## Latest Release (`v0.3.0` — December 2026)
+
+- **SOC Operational Briefs & Desk Checklists:**
+  - [Why HTTP 4xx Bursts Are Not "Blocked & Safe"](docs/why_http_4xx_bursts_are_not_safe.md) — 3-tier SOC triage matrix, 5-minute verification checklist, deception economics vs. autonomous auto-blocker false-positive traps, and the [Mizan Chain Autonomous Attack-Flow Diagram](docs/assets/artex_mizan_chain_attack_flow.svg).
+  - [AOF Initial Access Commonalities & Post-Access Convergence](docs/aof_initial_access_convergence.md) — 25 primary sources synthesizing N-day/zero-day velocity, AI-gateway key harvesting, identity convergence, and machine-speed containment.
+  - [AOF Incident Intake & Scoping Field Checklist](docs/aof_victim_intake_checklist.md) — first-30-minute IR questions, preservation guardrails, and copy-paste triage greps.
+  - [AOF "Hostile Prizes" & Passive Canary Deception Playbook](docs/aof_canary_deception_playbook.md) — two-stage causal OpenAPI/MCP/AI-config canary architecture (strictly passive Tiers 1–3; zero hack-back).
+  - [Non-ARTEX AOF Technical & Tactical Profiles](docs/non_artex_aof_profiles.md) — CyberStrikeAI, AntiFox, PentAGI, ScopeWeaver, VulnClaw, RedAmon, Xalgorix, CAIRN (including Zscaler ThreatLabz Dec 9 Power BI zero-day reporting), Strix, HexStrike AI, and DarkMoon.
+- **Zero-IOC Encrypted Passive Flow & Fingerprinting:** Passive-Flow `P1`–`P6` ES\|QL & Databricks SQL packs (bi-directional perimeter flips, 7-byte raw-IP TLS retries, mathematical `CORR`/`REGR_SLOPE` sawtooth loops, IMDS DNS rebinding), offline FoxIO `JA4`/`JA4H` catalog builder ([scripts/build_ja4_catalog.py](scripts/build_ja4_catalog.py)), and Multi-VLAN isolated KVM defensive lab ([docs/kvm_multi_vlan_lab_guide.md](docs/kvm_multi_vlan_lab_guide.md)).
+
+---
+
 ## Start Where You Need
 
+- **SOC Analysts & Shift Leads:** [Why HTTP 4xx Bursts Are Not "Blocked & Safe"](docs/why_http_4xx_bursts_are_not_safe.md) & [AOF Incident Intake & Scoping Checklist](docs/aof_victim_intake_checklist.md) — 5-second `4xx` triage rule, 3-tier escalation matrix, and first-30-minute IR scoping checks.
 - **See What It Catches (and Its Limits):** [AOF Detection Capabilities & Honest Field Results](docs/aof_detection_capabilities_demo.md) & [scrubbed JSON triage samples](docs/examples/aof_triage_sample_scrubbed.json) — live anonymized passive-sensor catches (TLS JA4 vs. UA spoofing, live MCP probing), real-Chromium low-and-slow pacing boundaries, and verbatim `false_positive_considerations` from optional local triage.
-- **CISOs, SOC Leads & Defenders:** Executive & technical [Agentic Offensive Frameworks (AOFs) Defensive Guidance](docs/aof_defensive_guidance.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets.
+- **CISOs, SOC Leads & Defenders:** Executive & technical [Agentic Offensive Frameworks (AOFs) Defensive Guidance](docs/aof_defensive_guidance.md), [Initial Access & Post-Access Convergence](docs/aof_initial_access_convergence.md), and [Passive Canary Deception Playbook](docs/aof_canary_deception_playbook.md) — threat mechanics, detections by telemetry layer, tiered 0–72h / 7–30d / 30–90d defensive options, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets.
 - **Detection Engineers:** 25 validated Sigma rules in [rules/sigma/](rules/sigma/), pre-compiled SIEM/XDR packs in [rules/queries/compiled_sigma/](rules/queries/compiled_sigma/) (Elastic ES|QL & Lucene, Microsoft KQL/MDE/Sentinel ASIM, CrowdStrike LogScale CQL, Splunk SPL, SentinelOne S1QL), 6 hand-crafted behavioral & correlation packs ([elastic_ech_eql.eql](rules/queries/elastic_ech_eql.eql), [elastic_ja4_ua_correlation.esql](rules/queries/elastic_ja4_ua_correlation.esql), [elastic_passive_flow_zero_ioc.esql](rules/queries/elastic_passive_flow_zero_ioc.esql), [microsoft_mde_kql.kql](rules/queries/microsoft_mde_kql.kql), [crowdstrike_logscale_cql.cql](rules/queries/crowdstrike_logscale_cql.cql), [sentinelone_s1ql.s1ql](rules/queries/sentinelone_s1ql.s1ql)), portable durable AOF packs for **Splunk SPL** ([splunk_durable_aof_detections.spl](rules/queries/splunk_durable_aof_detections.spl)), **Databricks SQL** ([databricks_durable_aof_detections.sql](rules/queries/databricks_durable_aof_detections.sql)), and **Elastic ES|QL (ECS)** ([elastic_durable_aof_esql.esql](rules/queries/elastic_durable_aof_esql.esql)), 3 **30-day per-entity rolling SIEM baseline packs** ([rolling_baselines_elastic_esql.esql](rules/queries/rolling_baselines_elastic_esql.esql), [rolling_baselines_microsoft_kql.kql](rules/queries/rolling_baselines_microsoft_kql.kql), [rolling_baselines_splunk_spl.spl](rules/queries/rolling_baselines_splunk_spl.spl)), Zeek/Suricata in [rules/network/](rules/network/), YARA in [rules/yara/](rules/yara/), and Tenable One / Nessus `.audit` + ASM/Cloud/Identity packs in [rules/tenable/](rules/tenable/).
 - **Incident Responders:** Read-only Linux/offline-image operator host triage (`artex-hunt host-triage`) and `--network=none --read-only` Docker log/transcript wrappers ([scripts/sandbox-scan.sh](scripts/sandbox-scan.sh), [scripts/sandbox-analyze-tasks.sh](scripts/sandbox-analyze-tasks.sh)).
 - **Tabletop & Purple Teams:** Follow the [Live-Lab & Purple-Team Evaluation Guide](docs/LAB_EVALUATION_GUIDE.md) to test against an isolated lab range, or run `artex-hunt simulate` / `artex-hunt eval` for 48 self-contained synthetic datasets (25 multi-surface agentic scenarios + 23 benign baselines).
@@ -103,9 +117,14 @@ bash lab/docker-range/run-mitigation-proof.sh
 <details>
 <summary><strong>Documentation Index</strong></summary>
 
+- [docs/why_http_4xx_bursts_are_not_safe.md](docs/why_http_4xx_bursts_are_not_safe.md) — Why HTTP 4xx bursts are not "blocked & safe", 3-tier SOC triage matrix, 5-minute checklist, deception economics, and [Mizan Chain Attack-Flow SVG](docs/assets/artex_mizan_chain_attack_flow.svg)
+- [docs/aof_initial_access_convergence.md](docs/aof_initial_access_convergence.md) — AOF initial access vectors & post-access convergence across 25 primary sources
+- [docs/aof_victim_intake_checklist.md](docs/aof_victim_intake_checklist.md) — First-30-minute AOF incident intake, scoping questions, and rapid triage greps
+- [docs/aof_canary_deception_playbook.md](docs/aof_canary_deception_playbook.md) — Passive "Hostile Prizes" & two-stage OpenAPI/MCP/AI-config canary deception playbook
+- [docs/non_artex_aof_profiles.md](docs/non_artex_aof_profiles.md) — Technical & tactical profiles of active non-ARTEX AOFs (CyberStrikeAI, AntiFox, PentAGI, ScopeWeaver, VulnClaw, RedAmon, Xalgorix, CAIRN, Strix, HexStrike AI, DarkMoon)
 - [docs/aof_detection_capabilities_demo.md](docs/aof_detection_capabilities_demo.md) — Scrubbed AOF detection showcase, real-Chromium low-and-slow pacing matrix, and verbatim `false_positive_considerations` ([docs/examples/aof_triage_sample_scrubbed.json](docs/examples/aof_triage_sample_scrubbed.json))
 - [docs/aof_defensive_guidance.md](docs/aof_defensive_guidance.md) — Executive & technical AOF/ARTEX defensive guidance, tiered action plan, and ready-to-deploy KQL/CQL/EQL/SPL/Linux hunt snippets
-- [docs/LAB_EVALUATION_GUIDE.md](docs/LAB_EVALUATION_GUIDE.md) — Quick clone, drop-in SIEM/NSM packs, and highest-value telemetry for live-lab / purple-team evaluation
+- [docs/LAB_EVALUATION_GUIDE.md](docs/LAB_EVALUATION_GUIDE.md) & [docs/kvm_multi_vlan_lab_guide.md](docs/kvm_multi_vlan_lab_guide.md) — Quick clone, drop-in SIEM/NSM packs, and isolated Docker / Multi-VLAN KVM lab evaluation guides
 - [docs/FIRST_DRAFT_DELIVERY.md](docs/FIRST_DRAFT_DELIVERY.md) — Full component overview and verification matrix
 - [docs/REFERENCES_AND_ACKNOWLEDGMENTS.md](docs/REFERENCES_AND_ACKNOWLEDGMENTS.md) — Upstream researchers, repositories, and advisories
 - [docs/soc_siem_validation_playbook.md](docs/soc_siem_validation_playbook.md) — Positive-control schema checks and 7-day shadow-mode tuning

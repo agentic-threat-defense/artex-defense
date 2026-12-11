@@ -1,4 +1,4 @@
-# ARTEX Defense — Agentic Threat Detection Workbench
+# ARTEX Defense (`v0.3.0`) — Agentic Threat Detection Workbench
 
 Offline detection engineering, log triage, and behavioral hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive frameworks (**CyberStrikeAI**, **HexStrike**, **PentAGI**, **Cairn**, **Strix**, **DeepSeek Harness**), plus behavioral parent-process and server-C2 hunts for dual-use personal AI agents (e.g., **Hermes Agent**).
 
@@ -11,9 +11,10 @@ Offline detection engineering, log triage, and behavioral hunting rules for **AR
 
 | Role | Recommended Starting Point |
 | :--- | :--- |
-| **CISOs, SOC Leads & Defenders** | [Executive & Technical AOF Defensive Guidance](aof_defensive_guidance.md) & [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md) — threat mechanics, real sanitized detection outputs (including `false_positive_considerations` and low-and-slow pacing boundaries), and tiered defensive options. |
+| **SOC Analysts & Shift Leads** | [Why HTTP 4xx Bursts Are Not "Blocked & Safe"](why_http_4xx_bursts_are_not_safe.md) & [AOF Incident Intake & Scoping Checklist](aof_victim_intake_checklist.md) — 5-second `4xx` triage rule, 3-tier SOC escalation matrix, Mizan Chain attack-flow diagram, and first-30-minute IR scoping checks. |
+| **CISOs, SOC Leads & Defenders** | [Executive & Technical AOF Defensive Guidance](aof_defensive_guidance.md), [Initial Access & Post-Access Convergence](aof_initial_access_convergence.md), [Passive Canary Deception Playbook](aof_canary_deception_playbook.md), & [AOF Detection Capabilities & Honest Field Results](aof_detection_capabilities_demo.md) — threat mechanics, real sanitized detection outputs, passive deception economics, and tiered defensive options. |
 | **Detection Engineers** | [SOC SIEM Validation Playbook](soc_siem_validation_playbook.md) & [Production Adaptation Pack](production_adaptation_pack.md) — schema validation, 7-day shadow-mode baselines, NAT/proxy tuning, and deception canaries. |
-| **Threat Hunters & Network Analysts** | [JA4+ Agentic Hunting Guide](ja4_agentic_hunting_guide.md) & [Advanced Hunting Hypotheses](advanced_hunting_hypotheses.md) — wire-verified Go/Python/`curl` JA4/JA4H nuance, recording-proxy collapse, and TLS 1.3 causal loop hunting. |
+| **Threat Hunters & Network Analysts** | [JA4+ Agentic Hunting Guide](ja4_agentic_hunting_guide.md), [Non-ARTEX AOF Technical Profiles](non_artex_aof_profiles.md), & [Advanced Hunting Hypotheses](advanced_hunting_hypotheses.md) — wire-verified Go/Python/`curl` JA4/JA4H nuance, recording-proxy collapse, non-ARTEX AOF footprints, and TLS 1.3 causal loop hunting. |
 | **Blue Team & Architecture** | [Edge-to-Endpoint Hardening](edge_to_endpoint_hardening.md) & [ARTEX Threat Model](artex_threat_model.md) — perimeter, identity, cloud control-plane, and operator-host controls. |
 | **Purple Teams & Lab Evaluators** | [Live-Lab & Purple-Team Evaluation Guide](LAB_EVALUATION_GUIDE.md) — 2-minute offline CLI run, isolated Docker & KVM validation ranges, and 48 synthetic evaluation datasets. |
 | **Incident Responders** | [Quarantine & Evidence SOP](quarantine_sop.md) — zero bare-metal exposure handling, `--network=none` Docker log/transcript sanitizers, and strictly read-only `artex-hunt host-triage`. |

@@ -68,6 +68,12 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Operational Briefs & Playbooks:
+      - Why HTTP 4xx Bursts Are Not Safe: why_http_4xx_bursts_are_not_safe.md
+      - AOF Initial Access & Convergence: aof_initial_access_convergence.md
+      - AOF Incident Intake Checklist: aof_victim_intake_checklist.md
+      - Passive Canary Deception Playbook: aof_canary_deception_playbook.md
+      - Non-ARTEX AOF Technical Profiles: non_artex_aof_profiles.md
   - Defensive Guidance:
       - Executive & Technical AOF Guidance: aof_defensive_guidance.md
       - Edge-to-Endpoint Hardening: edge_to_endpoint_hardening.md
@@ -84,7 +90,6 @@ nav:
       - Quarantine & Evidence SOP: quarantine_sop.md
   - Research & Provenance:
       - AOF Detection Capabilities & Field Results: aof_detection_capabilities_demo.md
-      - Non-ARTEX AOF Technical Profiles: non_artex_aof_profiles.md
       - References & Acknowledgments: REFERENCES_AND_ACKNOWLEDGMENTS.md
       - Public Advisories Corpus (2026-11): intel_corpus/artex_public_advisories_2026_11.md
       - Real-World Uncurated Benchmark (615k Events): real_world_benign_benchmark.md

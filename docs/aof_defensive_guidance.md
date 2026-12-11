@@ -1,7 +1,7 @@
 # ARTEX & Agentic Offensive Frameworks (AOFs): Detections and Defensive Options
 
 > [!NOTE]
-> **Handling:** `TLP:CLEAR` — Grounded exclusively in public primary-source advisories and reproducible defensive engineering.  
+> **Distribution:** Public open-source defensive guidance — grounded exclusively in public primary-source advisories and reproducible defensive engineering.  
 > **Target Audience:** CISOs, SOC Managers, Detection Engineers, Cloud/Identity Architects, and Incident Responders  
 > **Framework Alignment:** MITRE ATT&CK®  
 > **Companion Rule Packs:** [Sigma Rules](../rules/sigma/) · [Compiled SIEM/XDR Queries](../rules/queries/) · [Suricata & Zeek](../rules/network/) · [YARA](../rules/yara/) · [Tenable One `.audit`](../rules/tenable/) · [JA4+ Hunting Guide](ja4_agentic_hunting_guide.md)
@@ -268,7 +268,7 @@ All three checks are embedded natively in `detectors.py`, `rules/queries/elastic
 
 ---
 
-## 6. Primary-Source References (`TLP:CLEAR`)
+## 6. Primary-Source References
 
 See [REFERENCES_AND_ACKNOWLEDGMENTS.md](REFERENCES_AND_ACKNOWLEDGMENTS.md) for the complete bibliography and license attributions. Key primary sources cited in this guidance:
 
