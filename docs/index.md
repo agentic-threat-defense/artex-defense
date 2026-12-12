@@ -1,4 +1,4 @@
-# ARTEX Defense (`v0.3.0`) — Agentic Threat Detection Workbench
+# ARTEX Defense (`v0.3.1`) — Agentic Threat Detection Workbench
 
 Offline detection engineering, log triage, and behavioral hunting rules for **ARTEX** (`Autumn-27/ARTEX`), its active continuation forks (**BaaRai/ARTEX**, AntiFox, ScopeWeaver, Pojun, FORANG, Guanlan SEC), and adjacent autonomous LLM-driven offensive frameworks (**CyberStrikeAI**, **HexStrike**, **PentAGI**, **Cairn**, **Strix**, **DeepSeek Harness**), plus behavioral parent-process and server-C2 hunts for dual-use personal AI agents (e.g., **Hermes Agent**).
 
@@ -27,9 +27,9 @@ All detection artifacts are maintained directly in the [`agentic-threat-defense/
 
 | Pack | Repository Location | Coverage |
 | :--- | :--- | :--- |
-| **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 25 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints. |
+| **Sigma Source Rules** | [`rules/sigma/`](../rules/sigma/) | 27 Sigma YAML rules covering edge/web, 5 IdPs, AWS/Azure/GCP cloud control planes, and Linux/Windows endpoints (incl. NemesIIS `CVE-2026-142748` `machineKey` harvest & Elastic Dec 11 Intent-ID/echo-banner sessions). |
 | **Compiled & Durable SIEM / Lakehouse Queries** | [`rules/queries/`](../rules/queries/) | 8 precompiled Sigma packs (`compiled_sigma/`: Elastic ES\|QL & Lucene, Microsoft KQL/MDE/ASIM, CrowdStrike CQL, Splunk SPL, SentinelOne S1QL), 6 hand-crafted behavioral & correlation packs (`elastic_ech_eql.eql`, `elastic_ja4_ua_correlation.esql`, `elastic_passive_flow_zero_ioc.esql` [`P1`–`P6`], `microsoft_mde_kql.kql`, `crowdstrike_logscale_cql.cql`, `sentinelone_s1ql.s1ql`), 3 portable Top-5 Durable Behavioral packs (**Splunk SPL**, **Databricks SQL**, **Elastic ES\|QL**), and 3 **30-day per-entity rolling SIEM baseline packs** (`rolling_baselines_elastic_esql.esql`, `rolling_baselines_microsoft_kql.kql`, `rolling_baselines_splunk_spl.spl`). |
-| **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 31 Suricata SIDs (`9100001`–`9100031`, incl. Go MITM header inversion, MCP JSON-RPC/AI-config probes & CyberStrikeAI C2 header pairs) + 10 Zeek behavioral notices (HTTP 4xx calibration, Go MITM header re-serialization, AI/MCP config probes, Zero-IOC IMDS DNS rebinding, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
+| **Suricata & Zeek NSM** | [`rules/network/`](../rules/network/) | 35 Suricata SIDs (`9100001`–`9100035`, incl. Go MITM header inversion, MCP JSON-RPC/AI-config probes, CyberStrikeAI C2 header pairs, NemesIIS `CVE-2026-142748`, `artex-canary-`, `CLPZ`, & Pojun/Virga/Nebula markers) + 10 Zeek behavioral notices (HTTP 4xx calibration, Go MITM header re-serialization, AI/MCP config probes, Zero-IOC IMDS DNS rebinding, agentic UAs, LLM egress, OAST callbacks, exposed consoles). |
 | **YARA Signatures** | [`rules/yara/`](../rules/yara/) | Static host/artifact triage signatures for ARTEX, ScopeWeaver, BLOODALCHEMY, and localized/adjacent AOF artifacts. |
 | **Tenable One / Nessus `.audit`** | [`rules/tenable/`](../rules/tenable/) | Bounded read-only host compliance packs (`8` Linux checks `ARTEX-LNX-01..08` + `6` Windows checks `ARTEX-WIN-01..06`), plus ASM/Cloud/Identity hunting guidance. |
 | **Enterprise Intel & JA4+ JSON** | [`rules/intel_hunting/`](../rules/intel_hunting/) | Passive infrastructure hunt queries (Censys, Shodan, Hunt.io, FOFA, GreyNoise, URLScan, Silent Push) and machine-readable `ja4_agentic_patterns.json`. |

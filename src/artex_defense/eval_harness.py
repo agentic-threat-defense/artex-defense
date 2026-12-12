@@ -199,6 +199,11 @@ def _match_field_condition(
             elif "endswith" in modifiers:
                 if actual_str.endswith(v_str):
                     return True
+            elif "re" in modifiers:
+                import re
+
+                if re.search(str(v), actual_str, re.IGNORECASE):
+                    return True
             else:
                 if actual_str == v_str:
                     return True

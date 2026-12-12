@@ -286,3 +286,82 @@ HAVING (COUNT(DISTINCT CASE WHEN status_int >= 400 THEN status_int END) >= 3
         AND SUM(CASE WHEN status_int >= 400 THEN 1 ELSE 0 END) >= 3
         AND COUNT(DISTINCT CASE WHEN status_int >= 400 THEN uri_path END) >= 2)
 ORDER BY distinct_err_codes DESC, stack_impersonation_hits DESC, err_reqs DESC;
+
+
+-- ----------------------------------------------------------------------------
+-- 6. [DURABLE / ANTI-STARVATION] Multi-AOF Dec 2026 Edge/HTTP Canaries, CLPZ,
+--    NemesIIS (CVE-2026-142748), & Browser-UA Missing Accept-Language Pivots
+--    Uses `QUALIFY ROW_NUMBER() OVER (PARTITION BY src_ip ...) <= 3` so one
+--    loud scanner can never evict quieter surgical AOFs from LIMIT 100.
+-- ----------------------------------------------------------------------------
+WITH edge_norm AS (
+  SELECT
+    DATE_TRUNC('MINUTE', event_ts)
+      - MAKE_INTERVAL(0, 0, 0, 0, 0, MINUTE(event_ts) % 15, 0) AS win_15m,
+    src_ip,
+    dst_ip,
+    COALESCE(http_host, '')                                     AS vhost,
+    COALESCE(http_uri, '')                                      AS uri,
+    COALESCE(user_agent, '')                                    AS ua,
+    COALESCE(accept_language, '')                               AS accept_lang,
+    CAST(status_code AS INT)                                    AS status_int,
+    (
+      LOWER(COALESCE(user_agent, '')) RLIKE '(norma/[0-9]|artex-(canary|probe|enrich|worker|audit|pentest|auth-pentest|verify|spawn|agent|judge|i[0-9]+-canary)|clpz-(prof|esc2|idor|diag|limpeza|estado)|clpz-[a-z0-9_-]+-web/|nemesiis-(poc|go))'
+      OR LOWER(COALESCE(http_uri, '')) RLIKE '(zzz[-_]nonexistent|notexist-xyz|zz_no_such_user_|artex_write_probe|/clpz-probe|clpzhost=|__clpz_(missing|negative)_|%e2%80%a8.{0,260}shared(%20|\\+)sub(%20|\\+)new|netfx4-aspnet_webadmin)'
+    )                                                           AS is_aof_or_nemesiis_ioc,
+    (
+      COALESCE(user_agent, '') RLIKE '(?i)(Chrome/|Firefox/|Edg/)'
+      AND NOT COALESCE(user_agent, '') RLIKE '(?i)(HeadlessChrome|Electron/|Playwright|Selenium|Cypress|;\\s*wv\\)|Googlebot|bingbot)'
+      AND TRIM(COALESCE(accept_language, '')) = ''
+    )                                                           AS is_nolang_browser_spoof
+  FROM <WEB_HTTP_TABLE>
+  WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+    AND NOT LOWER(COALESCE(http_uri, '')) RLIKE '^(/|/favicon\\.ico|/robots\\.txt|.*\\.(png|jpe?g|gif|svg|ico|css|js|woff2?|map))(\\?|$)'
+)
+SELECT
+  win_15m,
+  src_ip,
+  dst_ip,
+  COUNT(*)                                                      AS reqs,
+  SUM(CASE WHEN is_aof_or_nemesiis_ioc THEN 1 ELSE 0 END)       AS ioc_hits,
+  SUM(CASE WHEN is_nolang_browser_spoof THEN 1 ELSE 0 END)      AS nolang_spoof_hits,
+  SUM(CASE WHEN status_int BETWEEN 400 AND 499 THEN 1 ELSE 0 END) AS http_4xx,
+  SUM(CASE WHEN status_int BETWEEN 200 AND 299 THEN 1 ELSE 0 END) AS http_2xx,
+  COUNT(DISTINCT SPLIT(uri, '\\?')[0])                          AS distinct_paths,
+  SLICE(COLLECT_SET(vhost), 1, 5)                               AS vhosts,
+  SLICE(COLLECT_SET(ua), 1, 3)                                  AS sample_uas,
+  SLICE(COLLECT_SET(uri), 1, 8)                                 AS sample_uris
+FROM edge_norm
+WHERE is_aof_or_nemesiis_ioc OR is_nolang_browser_spoof
+GROUP BY 1, 2, 3
+HAVING ioc_hits >= 1
+    OR (nolang_spoof_hits >= 3 AND http_4xx >= 3 AND distinct_paths >= 3)
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY src_ip
+  ORDER BY SUM(CASE WHEN is_aof_or_nemesiis_ioc THEN 1 ELSE 0 END) DESC,
+           SUM(CASE WHEN status_int BETWEEN 200 AND 299 THEN 1 ELSE 0 END) DESC,
+           SUM(CASE WHEN status_int BETWEEN 400 AND 499 THEN 1 ELSE 0 END) DESC,
+           win_15m DESC
+) <= 3
+ORDER BY ioc_hits DESC, http_2xx DESC, http_4xx DESC
+LIMIT 100;
+
+-- ----------------------------------------------------------------------------
+-- 7. [STATIC IOC / RETROHUNT] Known AOF C2 & Malicious LLM Relay Domain Egress
+--    (Updated Dec 2026: adds ddduuuppp, sqlserver-sqlite, and bloonspace)
+-- ----------------------------------------------------------------------------
+SELECT
+  src_ip,
+  dst_ip,
+  dst_port,
+  LOWER(TRIM(COALESCE(tls_sni, dns_qname, '')))                 AS indicator_domain,
+  COUNT(*)                                                      AS events,
+  MIN(event_ts)                                                 AS first_seen,
+  MAX(event_ts)                                                 AS last_seen
+FROM <NETFLOW_TLS_OR_DNS_TABLE>
+WHERE event_ts >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS
+  AND LOWER(REGEXP_REPLACE(TRIM(COALESCE(tls_sni, dns_qname, '')), '\\.$', ''))
+      RLIKE '(^|\\.)(xcai\\.(com|pro)|lanmao666\\.(com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|ddduuuppp\\.com|bloonspace\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)$'
+GROUP BY 1, 2, 3, 4
+ORDER BY events DESC
+LIMIT 100;

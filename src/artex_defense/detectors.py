@@ -57,10 +57,11 @@ KNOWN_ARTIFACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "artex_family_keyword",
         re.compile(
             r"\b(artex|artex-enrich|artex-readonly|artex-worker|artex-audit|artex-pentest|artex-auth-pentest|"
-            r"artex-verify|artex-spawn|artex-agent|artex-judge-[a-z0-9_-]+|artex-i\d+-canary|"
+            r"artex-verify|artex-spawn|artex-agent|artex-judge-[a-z0-9_-]+|artex-i\d+-canary|artex-canary-[a-z0-9]{4,16}|"
             r"artexprobe|artex-probe|scopeweaver|antifox|pojun|forang|sco-fix2|guanlan\s*sec|"
             r"bloodalchemy|artex\s*mx|agent\s+security\s+workbench|tomicdd/artex|congdonglinux/artex|"
             r"cyberstrikeai|pentagi|hexstrike|cairn|xalgorix|pentestcode|luan1aoagent|nyxstrike|bugtraceai|"
+            r"clpz-(?:prof|esc2|idor|diag|limpeza|estado)|clpz-[a-z0-9_-]+-web|virga\s+c2|"
             r"reaper-agent|strix-agent|shannon-agent|"
             r"agent-zero|carbonato|exploit_agent|openbullet)\b",
             re.IGNORECASE,
@@ -73,11 +74,12 @@ KNOWN_ARTIFACT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "unit42_canary_probe",
         re.compile(
-            r"(zz_no_such_user|zzq\.nonexistent|precheck\.not-a-user|zzzrandom\d+|"
+            r"(zz_no_such_user|zzq\.nonexistent|zzz[-_]nonexistent|precheck\.not-a-user|zzzrandom\d+|"
             r"nonexistent-i\d+|zz-no-such-key|zz-notexist-|artex_control_marker|"
-            r"artex_write_probe|artex-probe-\d+|artex_persist_ok|x-artx-key|"
+            r"artex_write_probe|artex-probe-\d+|artex-canary-[a-z0-9]{4,16}|artex_persist_ok|x-artx-key|"
             r"illegal_redirect_uri_enhanced|rEdAm0n1337XsS|redamon-poc\.invalid|"
             r"xalgorix-(?:nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid|"
+            r"/clpz-probe|clpzhost=|__clpz_(?:missing|negative)_|isclirequest|"
             r"zzbus_i\d{1,8}|zz-i\d{2,8}-[a-z0-9_-]+|(?<![a-z0-9])i\d{2,8}canary[a-z0-9_-]*|"
             r"artex\.ops@|artex[-_]i\d{2,8}(?=$|[^a-z0-9])|"
             r"/_i\d{2,6}_probe(?:_[a-z0-9_-]+)?(?=$|[\s/?&#])|"
@@ -124,9 +126,39 @@ MALICIOUS_LLM_RELAY_DOMAINS: tuple[str, ...] = (
     "artex.ok7777.eu.cc",
     "artex.tokena2b.top",
     "nginxmysql.com",
+    "sqlserver-sqlite.com",
+    "ddduuuppp.com",
+    "bloonspace.com",
     "zhzy999.net",
     "vietnam852.com",
     "internet-money.xyz",
+)
+
+# NemesIIS (CVE-2026-142748, Microsoft Dec 2026): pre-auth classic ASP.NET RCE + ARTEX post-compile machineKey harvest
+NEMESIIS_HTTP_RE = re.compile(
+    r"(?:(?:%e2%80%a8|\u2028).{0,260}(?:shared(?:\s|%20)+sub(?:\s|%20)+new|httpcontext\.current\.response|wscript\.shell)|"
+    r"/\([xs]\([^)]*\)\)/.{0,300}netfx4-aspnet_webadmin|"
+    r"\bnemesiis-(?:poc|go)\b)",
+    re.IGNORECASE | re.DOTALL,
+)
+NEMESIIS_COMPILER_EXE_RE = re.compile(r"(?:^|[\\/])(?:vbc|csc)\.exe$", re.IGNORECASE)
+NEMESIIS_MACHINEKEY_CMD_RE = re.compile(
+    r"(?:machinekey|decryptionkey|validationkey).{0,160}web\.config|"
+    r"web\.config.{0,160}(?:machinekey|decryptionkey|validationkey|connectionstrings)",
+    re.IGNORECASE,
+)
+
+# Elastic Security Labs (2026-12-11): 3-arm FP-tuned Intent-ID regex (excludes Users\i802668 & mkdtemp -i9939n)
+# plus structured parser echo-banner regex (`echo ===SECTION===;` repeated >=3 times).
+ELASTIC_INTENT_ID_RE = re.compile(
+    r"(?:^|[ /\\=\"':;(])i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}(?:[^a-z0-9_]|$)|"
+    r"(?:artex|pentest|probe|canary)[-_]?i[0-9]{4,7}(?:[^a-z0-9]|$)|"
+    r"(?:temp|tmp|programdata|var|opt|shm|run|html|www|wp-content)[/\\]i[0-9]{4,7}(?:[/\\]|$)",
+    re.IGNORECASE,
+)
+ELASTIC_ECHO_BANNER_RE = re.compile(
+    r"(?:echo[^a-z0-9\r\n]{0,3}={3}[^=\r\n]{1,80}={3}[^a-z0-9\r\n;]{0,3};.*){3}",
+    re.IGNORECASE,
 )
 
 # Standard corporate workstation prefixes suppressed from standalone commercial LLM API alerts
@@ -233,6 +265,8 @@ REASON_RISK_WEIGHTS: dict[str, int] = {
     "cloud_secret_search_or_dryrun_burst": 80,
     "web_error_correction_pivot": 80,
     "web_memory_corruption_crash_loop": 80,
+    "nemesiis_aspnet_rce_or_machinekey_harvest": 85,
+    "elastic_intent_id_or_echo_banner_session": 75,
     "on_box_compiler_in_staging_path": 75,
     "webhook_exfil_egress": 75,
     "agentic_default_port": 75,
@@ -305,6 +339,8 @@ MITRE_TACTIC_BY_REASON: dict[str, tuple[str, ...]] = {
     "web_error_correction_pivot": ("TA0001:Initial Access",),
     "web_ssrf_or_upload_webshell": ("TA0001:Initial Access",),
     "web_memory_corruption_crash_loop": ("TA0001:Initial Access",),
+    "nemesiis_aspnet_rce_or_machinekey_harvest": ("TA0001:Initial Access", "TA0006:Credential Access"),
+    "elastic_intent_id_or_echo_banner_session": ("TA0002:Execution",),
     "edge_vpn_rapid_spray": ("TA0001:Initial Access",),
     "jwt_alg_none_spray": ("TA0001:Initial Access",),
     "canary_deception_tripwire": ("TA0001:Initial Access",),
@@ -2323,6 +2359,12 @@ def _inspect_window_signals(
     worker_crash_timestamps: list[float] = []
     saw_worker_recovery_2xx = False
     ruby2shell_encoding_probe_hits = 0
+    nemesiis_http_hits = 0
+    nemesiis_w3wp_compile_ts: list[float] = []
+    nemesiis_post_compile_shell_hits = 0
+    nemesiis_machinekey_hits = 0
+    elastic_intent_id_hits = 0
+    elastic_echo_banner_hits = 0
     random_slug_probe_paths: set[str] = set()
     saw_sensitive_2xx_after_error = False
     saw_spec_harvest = False
@@ -2725,6 +2767,46 @@ def _inspect_window_signals(
             if RUBY2SHELL_CHARSET_RE.search(r2s_http_blob) and RUBY2SHELL_EXPANSION_RE.search(r2s_http_blob):
                 ruby2shell_encoding_probe_hits += 1
                 indicators.add(f"ruby2shell_probe:{ev_path_base or ev_path[:60]}")
+            nem_http_blob = f"{ev_path} {ua_raw}"
+            if NEMESIIS_HTTP_RE.search(nem_http_blob):
+                nemesiis_http_hits += 1
+                indicators.add(f"nemesiis_http_probe:{(ev_path_base or ev_path)[:60]}")
+
+        # NemesIIS (CVE-2026-142748) post-compile execution & ASP.NET machineKey harvest (Microsoft Dec 2026)
+        proc_str = str(ev.get("process") or "")
+        parent_str = str(ev.get("parent_process") or "")
+        cmd_str = str(ev.get("command_line") or "")
+        if ev_type_low in {"process", "endpoint", "sysmon", "edr"} or proc_str or cmd_str:
+            if "w3wp" in parent_str.lower() and NEMESIIS_COMPILER_EXE_RE.search(proc_str):
+                nemesiis_w3wp_compile_ts.append(float(ev["ts_epoch"]))
+            if (
+                nemesiis_w3wp_compile_ts
+                and any(p in parent_str.lower() for p in ("w3wp", "vbc", "csc"))
+                and re.search(
+                    r"(?:^|[\\/])(?:cmd|powershell|pwsh|whoami|nltest|net|certutil|curl)\.exe$",
+                    proc_str,
+                    re.IGNORECASE,
+                )
+            ):
+                if any(0.0 <= (float(ev["ts_epoch"]) - cts) <= 15.0 for cts in nemesiis_w3wp_compile_ts):
+                    nemesiis_post_compile_shell_hits += 1
+                    indicators.add(f"nemesiis_post_compile_exec:{proc_str[-40:]}")
+            if cmd_str and NEMESIIS_MACHINEKEY_CMD_RE.search(cmd_str):
+                nemesiis_machinekey_hits += 1
+                indicators.add("nemesiis_aspnet_machinekey_harvest")
+
+            # Elastic Security Labs (Dec 2026): 3-arm FP-tuned Intent-ID & structured echo-banner parser
+            ep_blob = " ".join(
+                s for s in (cmd_str, proc_str, parent_str, str(ev.get("file_path") or "")) if s
+            )
+            if ep_blob and ELASTIC_INTENT_ID_RE.search(ep_blob):
+                elastic_intent_id_hits += 1
+                m_id = ELASTIC_INTENT_ID_RE.search(ep_blob)
+                if m_id:
+                    indicators.add(f"elastic_intent_id:{m_id.group(0).strip()[:40]}")
+            if cmd_str and ELASTIC_ECHO_BANNER_RE.search(cmd_str):
+                elastic_echo_banner_hits += 1
+                indicators.add("elastic_echo_banner_parser")
 
         if status is not None and status >= 400:
             if not (ev_path_base and STATIC_ASSET_PATH_RE.search(ev_path_base)):
@@ -3249,6 +3331,10 @@ def _inspect_window_signals(
         indicators.add(
             f"worker_5xx_crashes:{worker_crash_5xx_count},distinct_sizes:{len(set(worker_crash_size_seq))},r2s_probes:{ruby2shell_encoding_probe_hits}"
         )
+    if nemesiis_http_hits >= 1 or nemesiis_post_compile_shell_hits >= 1 or nemesiis_machinekey_hits >= 1:
+        reasons.add("nemesiis_aspnet_rce_or_machinekey_harvest")
+    if elastic_intent_id_hits >= 2 or (elastic_echo_banner_hits >= 1 and (elastic_intent_id_hits >= 1 or len(reasons) >= 1)):
+        reasons.add("elastic_intent_id_or_echo_banner_session")
     fault_codes = non_asset_error_codes & {405, 415, 422, 500}
     if (
         (len(non_asset_error_codes) >= 3 and non_asset_error_count >= 3)

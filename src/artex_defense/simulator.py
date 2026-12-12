@@ -747,6 +747,17 @@ def generate_synthetic_suite(out_dir: str | Path, *, seed: int = 42) -> dict[str
                 "http_path": "/api/exploration/graph",
                 "status_code": 200,
             },
+            {
+                "timestamp": _iso(cur + timedelta(seconds=4.0)),
+                "source_host": "relay-ops-02",
+                "actor": "SYSTEM",
+                "event_type": "process",
+                "surface": "endpoint",
+                "process": r"C:\Windows\System32\cmd.exe",
+                "parent_process": r"C:\Windows\System32\inetsrv\w3wp.exe",
+                "command_line": r"cmd.exe /c echo ===SYS===; whoami; echo ===NET===; ipconfig; echo ===SECRETS===; reg save HKLM\SAM C:\Windows\Temp\i44184\SAM.hiv /y && type C:\ProgramData\i39350_secrets.txt",
+                "status_code": 0,
+            },
         ]
     )
     p = _write_jsonl(base_dir / "scenario_bloodalchemy_and_artex_host.jsonl", ba_host_attack)

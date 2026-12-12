@@ -26,10 +26,16 @@ detection:
     c-uri|contains:
       - 'zz_no_such_user'
       - 'zzq.nonexistent'
+      - 'zzz-nonexistent'
+      - 'zzz_nonexistent'
       - 'precheck.not-a-user'
       - 'zzzrandom'
       - 'zz-no-such-key'
       - 'zz-notexist-'
+      - '/clpz-probe'
+      - 'clpzhost='
+      - '__clpz_missing_'
+      - '__clpz_negative_'
       - 'ARTEX_WRITE_PROBE'
       - 'ARTEX_PERSIST_OK'
       - 'artex_control_marker'
@@ -67,6 +73,11 @@ detection:
       - 'Mozilla/5.0 (ARTEX)'
       - 'artex-agent'
       - 'artex-judge-'
+      - 'artex-canary-'
+      - 'CLPZ-PROF/'
+      - 'CLPZ-ESC2/'
+      - 'CLPZ-IDOR/'
+      - 'clpz-diag/'
   condition: selection_canary_uri or selection_bitrise_probe or selection_obfuscated_imds_ssrf or selection_obfuscated_imds_decimal or selection_ua
 falsepositives:
   - Authorized red-team exercises explicitly using recon-audit or security-testing user agents.

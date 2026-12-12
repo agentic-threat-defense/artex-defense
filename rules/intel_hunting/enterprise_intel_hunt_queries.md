@@ -328,3 +328,20 @@ Across public incident forensics and honeypot reporting, autonomous agentic fram
 | `xalgorix-nonexistent-*`, `xalgorix-missing-*`, `rEdAm0n1337XsS`, `redamon-poc.invalid`, `evil.pentestswarm.invalid` | Adjacent AOF (`Xalgorix`, `RedAmon`, `PentestSwarm`) canary markers | Public AOF source / ThreatDefence |
 
 *(Note: Never block solely on generic disposable-email domains without checking your business signup policy; treat `@guerrillamailblock.com` as a high-signal correlation pivot alongside `user.lifecycle.create` bursts, control-404 canaries, or `iNNNN` Intent-ID sequences.)*
+
+
+---
+
+## 9. December 2026 AOF / C2 Passive Infrastructure Fingerprints (Athar-HQ PR #147–#148 & ThreatDefence `v2.16.0`)
+
+Passive-index hunt pivots (Censys / Shodan / FOFA — never browse directly from bare metal) covering newly documented AOF consoles, LLM-driven C2s, and TLS issuers:
+
+| Target / Family | Passive Fingerprint | Censys / Shodan Pivot | Primary Source |
+| :--- | :--- | :--- | :--- |
+| **Pojun (破军)** *(ARTEX-derived console)* | Unauthenticated HTML `<meta name="pojun-build">` tag | `host.services.endpoints.http.body: "name=\"pojun-build\""` | Athar-HQ PR #147 (`2026-12-11`, DRL 1.1) |
+| **Virga C2** *(LLM-driven C2 w/ local beacon model)* | HTML `<title>Virga C2 - Web UI</title>` | `host.services.endpoints.http.html_title="Virga C2 - Web UI"` | Athar-HQ PR #147 (`2026-12-11`, DRL 1.1) |
+| **Nebula 3** *(AI engagement workspace)* | HTML `<title>Nebula 3</title>` | `host.services.endpoints.http.html_title="Nebula 3"` | Athar-HQ PR #147 (`2026-12-11`, DRL 1.1) |
+| **ROOFDECK** *(C2 TLS issuer)* | TLS leaf cert issuer CN `mkcert ub@ub-Standard-PC-Q35-ICH9-2009` | `host.services.cert.parsed.issuer.common_name="mkcert ub@ub-Standard-PC-Q35-ICH9-2009"` | Athar-HQ PR #148 (`2026-12-11`, DRL 1.1) |
+| **CLPZ (`clpzcode`)** *(AI pentest agent)* | UAs `CLPZ-PROF/1.0`, `CLPZ-ESC2/1.0`, `clpz-diag/1`; URI `/clpz-probe`, `clpzhost=`; headers `X-CLPZ-R142`, `X-CLPZ-EL` | Hunt edge/WAF/proxy logs (not passive console scan) | ThreatDefence `v2.16.0` (`2026-12-11`) |
+| **ARTEX Dec 2026 Runtime Canaries** | UA prefix `artex-canary-<8 random>` (standalone or appended to Chrome UA); URI stem `zzz-nonexistent` / `zzz_nonexistent` | Edge/CDN/WAF & SIEM log hunt | ThreatDefence PR #125 (`2026-12-11`) |
+| **NemesIIS (`CVE-2026-142748`) + ARTEX** | Pre-auth classic ASP.NET `%E2%80%A8Shared%20Sub%20New%E2%80%A8` / `WinSxS/...netfx4-aspnet_webadmin` + post-compile `vbc.exe`/`csc.exe` → `web.config` `machineKey` hunt | Edge/WAF + Windows EDR (`w3wp.exe`) | Microsoft Threat Intelligence (`2026-12-11`) |

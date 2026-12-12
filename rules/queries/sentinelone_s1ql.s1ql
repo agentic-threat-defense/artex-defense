@@ -15,7 +15,7 @@
 
 // T1-A. Confirmed ARTEX / BLOODALCHEMY C2 Relay Domains (DNS Resolved — Any Hit = Escalate)
 event.type == "DNS Resolved" AND
-event.dns.request matches "(?i)(?:^|\\.)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)$"
+event.dns.request matches "(?i)(?:^|\\.)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|ddduuuppp\\.com|bloonspace\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)$"
 
 // T1-B. Explicit ARTEX / ScopeWeaver / BLOODALCHEMY Staging Paths, Module Loads, Control-Plane/Bitrise URIs, & Framework Artifacts
 //       (Includes module.path for BLOODALCHEMY DLL sideloading & boundary-scoped Responder/Coercer regex; generic ports & webhook.site are in T2-A)
@@ -27,7 +27,7 @@ event.dns.request matches "(?i)(?:^|\\.)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com
  tgt.process.cmdline matches "(?i)\\bcoercer(?:\\.py)?\\s+(?:coerce|scan|fuzz)\\b" OR
  url.address contains:anycase ("/Inform/logger/", "/api/exploration/", "/api/sync/scopesentry", "?artex=", "&artex=") OR
  url.address matches "(?i)(?:/_i\\d{2,6}_probe(?:_[a-z0-9_-]+)?|(?:^|[/_-])i\\d{2,6}-probe)(?:$|[/?&#])" OR
- url.address matches "(?i)(?:^|\\.|//)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)(?:[:/]|$)")
+ url.address matches "(?i)(?:^|\\.|//)(?:xcai\\.(?:com|pro)|lanmao666\\.(?:com|xyz)|artex\\.lol|nginxmysql\\.com|vietnam852\\.com|zhzy999\\.net|sqlserver-sqlite\\.com|ddduuuppp\\.com|bloonspace\\.com|artex\\.noog2infra\\.site|artex\\.ok7777\\.eu\\.cc|artex\\.tokena2b\\.top|internet-money\\.xyz)(?:[:/]|$)")
 
 // T1-C. Automated EDR Sensor Discovery Probes (Including SentinelAgent / CrowdStrike)
 event.type == "Process Creation" AND
@@ -177,3 +177,32 @@ event.type == "Process Creation"
 | group hits = count(), distinct_tactics = estimate_distinct(tactic) by endpoint.name, tgt.process.user, tb
 | filter distinct_tactics >= 3
 | sort -distinct_tactics, -hits
+
+
+// ----------------------------------------------------------------------------
+// T2-K. NemesIIS (CVE-2026-142748) IIS ASP.NET Post-Compile Execution &
+//       MachineKey Persistence Harvest (Microsoft Threat Intel, 2026-12-11)
+// ----------------------------------------------------------------------------
+event.type == "Process Creation"
+AND (
+  (
+    src.process.name in:anycase ("w3wp.exe", "vbc.exe", "csc.exe")
+    AND tgt.process.name in:anycase ("cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "findstr.exe", "nltest.exe", "curl.exe", "certutil.exe")
+  )
+  OR (
+    tgt.process.cmdline contains:anycase "web.config"
+    AND tgt.process.cmdline contains:anycase ("machineKey", "decryptionKey", "validationKey", "connectionStrings")
+  )
+)
+| columns event.time, endpoint.name, tgt.process.user, src.process.name, tgt.process.name, tgt.process.cmdline
+
+// ----------------------------------------------------------------------------
+// T2-L. Agentic Intent-ID & Structured Echo-Banner Session Correlation
+//       (Elastic Security Labs, 2026-12-11 — 3-arm FP-tuned regex)
+// ----------------------------------------------------------------------------
+event.type == "Process Creation"
+AND tgt.process.cmdline matches "(?i)(?:^|[ /\\\\=\"':;(])i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}(?:[^a-z0-9_]|$)|(?:artex|pentest|probe|canary)[-_]?i[0-9]{4,7}(?:[^a-z0-9]|$)|(?:temp|tmp|programdata|var|opt|shm|run|html|www|wp-content)[/\\\\]i[0-9]{4,7}(?:[/\\\\]|$)|(?:echo[^a-z0-9\\r\\n]{0,3}={3}[^=\\r\\n]{1,80}={3}[^a-z0-9\\r\\n;]{0,3};.*){3}"
+| let tb = timebucket(event.time, "1h")
+| group hits = count(), distinct_procs = estimate_distinct(tgt.process.name), first_cmd = oldest(tgt.process.cmdline), last_cmd = newest(tgt.process.cmdline) by endpoint.name, tgt.process.user, tb
+| filter hits >= 2
+| sort -hits

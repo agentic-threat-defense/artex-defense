@@ -431,3 +431,54 @@ process where event.type == "start" and
 // | WHERE distinct_paths >= 2
 // | SORT distinct_paths DESC, hits DESC, last_seen DESC
 // | LIMIT 100
+
+
+// ----------------------------------------------------------------------------
+// Q15. [ES|QL] Agentic Intent-ID & Structured Echo-Banner Session Correlation
+//      (Elastic Security Labs, 2026-12-11 — "36 hours, no isolation")
+//      Correlates 3-arm FP-tuned Intent IDs (excludes Users\i802668 employee
+//      IDs & mkdtemp -i9939n) and >=3 structured `echo ===SECTION===;` parser
+//      banners per host-hour to drive automated 3-second host isolation.
+// ----------------------------------------------------------------------------
+// FROM logs-endpoint.alerts-*
+// | WHERE data_stream.dataset == "endpoint.alerts" AND event.code == "behavior"
+// | EVAL
+//     cmd = TO_LOWER(COALESCE(process.command_line, "")),
+//     parent_cmd = TO_LOWER(COALESCE(process.parent.command_line, "")),
+//     exe = TO_LOWER(COALESCE(process.executable, "")),
+//     fpath = TO_LOWER(COALESCE(file.path, ""))
+// | EVAL id_match =
+//     cmd RLIKE "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}([^a-z0-9_].*)?|.*(artex|pentest|probe|canary)[\\-_]?i[0-9]{4,7}([^a-z0-9].*)?|.*(temp|tmp|programdata|var|opt|shm|run|html|www|wp\\-content)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+//     OR parent_cmd RLIKE "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}([^a-z0-9_].*)?|.*(artex|pentest|probe|canary)[\\-_]?i[0-9]{4,7}([^a-z0-9].*)?|.*(temp|tmp|programdata|var|opt|shm|run|html|www|wp\\-content)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+//     OR exe RLIKE "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}([^a-z0-9_].*)?|.*(artex|pentest|probe|canary)[\\-_]?i[0-9]{4,7}([^a-z0-9].*)?|.*(temp|tmp|programdata|var|opt|shm|run|html|www|wp\\-content)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+//     OR fpath RLIKE "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}([^a-z0-9_].*)?|.*(artex|pentest|probe|canary)[\\-_]?i[0-9]{4,7}([^a-z0-9].*)?|.*(temp|tmp|programdata|var|opt|shm|run|html|www|wp\\-content)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+// | EVAL banner_echo = cmd RLIKE "(.*echo[^a-z0-9\\r\\n]{0,3}={3}[^=\\r\\n]{1,80}={3}[^a-z0-9\\r\\n;]{0,3};.*){3}"
+// | WHERE id_match OR banner_echo
+// | STATS
+//     alert_count = COUNT(*),
+//     rule_count_distinct = COUNT_DISTINCT(rule.name),
+//     id_alert_count = COUNT(*) WHERE id_match,
+//     id_rule_count_distinct = COUNT_DISTINCT(rule.name) WHERE id_match,
+//     banner_alert_count = COUNT(*) WHERE banner_echo,
+//     sample_cmds = VALUES(process.command_line),
+//     first_seen = MIN(@timestamp),
+//     last_seen = MAX(@timestamp)
+//   BY host.id, agent.id, time_window = DATE_TRUNC(1 hour, @timestamp)
+// | WHERE (id_alert_count >= 10 OR id_rule_count_distinct >= 2)
+//     OR (banner_alert_count >= 1 AND rule_count_distinct >= 3)
+// | SORT alert_count DESC
+
+// ----------------------------------------------------------------------------
+// Q16. [EQL] NemesIIS (CVE-2026-142748) Classic ASP.NET Post-Compile Execution
+//      & MachineKey Persistence Harvest (Microsoft Threat Intel, 2026-12-11)
+// ----------------------------------------------------------------------------
+sequence by host.id with maxspan=2m
+  [process where host.os.type == "windows" and event.type == "start" and
+   process.parent.name : "w3wp.exe" and
+   process.name : ("vbc.exe", "csc.exe")]
+  [process where host.os.type == "windows" and event.type == "start" and
+   process.name : ("cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "findstr.exe") and
+   (
+     process.parent.name : ("w3wp.exe", "vbc.exe", "csc.exe") or
+     process.command_line : ("*machineKey*", "*decryptionKey*", "*validationKey*", "*web.config*", "*connectionStrings*")
+   )]

@@ -40,7 +40,7 @@ export {
 
     # High-confidence ARTEX / BLOODALCHEMY relay & C2 domains — NEVER suppressed by approved_llm_sources
     const malicious_llm_relay_suffixes: pattern =
-        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)\.?$/i &redef;
+        /(^|\.)(xcai\.com|xcai\.pro|lanmao666\.com|lanmao666\.xyz|artex\.lol|nginxmysql\.com|vietnam852\.com|zhzy999\.net|sqlserver-sqlite\.com|ddduuuppp\.com|bloonspace\.com|artex\.noog2infra\.site|artex\.ok7777\.eu\.cc|artex\.tokena2b\.top|internet-money\.xyz)\.?$/i &redef;
 
     # Commercial LLM APIs (scoped via approved_llm_sources so Server/DMZ tiers alert while workstations are quiet)
     const commercial_llm_api_suffixes: pattern =
@@ -55,11 +55,11 @@ export {
 
     # High-confidence ARTEX / BLOODALCHEMY / RedAmon / Xalgorix / Pentest Swarm AI control-plane & canary URIs
     const controlplane_uri_pattern: pattern =
-        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|\/_i[0-9]{2,6}_probe|(^|[\/_\-])i[0-9]{2,6}-probe($|[\/?&#])|zz_no_such_user|zzq\.nonexistent|precheck\.not-a-user|zzzrandom|zz-no-such-key|zz-notexist-|\/notexist-xyz($|[\/?&#])|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|artex\.ops@|artex_control_marker|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
+        /(\/Inform\/logger\/|\/api\/exploration\/|\/api\/sync\/scopesentry|\/function\/(tasks|findings|traffic|llm-records|workspace)($|[\/?&#])|[?&]artex=|\/_i[0-9]{2,6}_probe|(^|[\/_\-])i[0-9]{2,6}-probe($|[\/?&#])|zz_no_such_user|zzq\.nonexistent|zzz[-_]nonexistent|precheck\.not-a-user|zzzrandom|zz-no-such-key|zz-notexist-|\/notexist-xyz($|[\/?&#])|\/clpz-probe|[?&]clpzhost=|__clpz_(missing|negative)_|netfx4-aspnet_webadmin|zzbus_i[0-9]{1,8}|zz-i[0-9]{2,8}-|artex\.ops@|artex_control_marker|ARTEX_WRITE_PROBE|ARTEX_PERSIST_OK|rEdAm0n1337XsS|redamon-poc\.invalid|xalgorix-(nonexistent|missing|xxe)-|evil\.pentestswarm\.invalid)/i &redef;
 
     # Tightened to avoid FP hits on benign strings ("normal", "smartex") or standalone QA HeadlessChrome
     const agentic_ua_pattern: pattern =
-        /(norma\/[0-9]|norma-agent|artex-enrich\/|rex_enrich|artex-readonly\/|ARTEX-worker\/|artex-auth-pentest|artex-authorized-pentest|(^|[^a-zA-Z0-9_])artex-(agent($|[^a-zA-Z0-9_])|judge-[a-zA-Z0-9_-]+)|artex-selfupdate|artex-update-check|ArtExVerify\/|ArtEx\/1\.0|Mozilla\/5\.0 \(ARTEX\)|security-testing; authorized|LLMLeak-RedTeam\/|authorized-security-research\/|authorized-exposure-audit\/|authori[sz]ed[-_ ;\/]+(scan|audit|pentest|exposure|security|recon|research)|vulnerability-disclosure-policy-review|recon-audit|Fuzz Faster U Fool|ArtexProbe|artex-probe|ScopeWeaver|CyberStrikeAI|HexStrike-|strix\/|RedAmon-AISurfaceRecon\/|Nuclei)/i &redef;
+        /(norma\/[0-9]|norma-agent|artex-enrich\/|rex_enrich|artex-readonly\/|ARTEX-worker\/|artex-auth-pentest|artex-authorized-pentest|artex-canary-|(^|[^a-zA-Z0-9_])artex-(agent($|[^a-zA-Z0-9_])|judge-[a-zA-Z0-9_-]+)|artex-selfupdate|artex-update-check|ArtExVerify\/|ArtEx\/1\.0|Mozilla\/5\.0 \(ARTEX\)|security-testing; authorized|LLMLeak-RedTeam\/|authorized-security-research\/|authorized-exposure-audit\/|authori[sz]ed[-_ ;\/]+(scan|audit|pentest|exposure|security|recon|research)|vulnerability-disclosure-policy-review|recon-audit|Fuzz Faster U Fool|ArtexProbe|artex-probe|ScopeWeaver|CyberStrikeAI|HexStrike-|strix\/|clpz-(prof|esc2|idor|diag|limpeza|estado)|clpz-[a-z0-9_-]+-web\/|nemesiis-(poc|go)|RedAmon-AISurfaceRecon\/|Nuclei)/i &redef;
 
     const static_asset_uri_pattern: pattern =
         /(\/favicon\.ico|\.(png|jpe?g|gif|svg|ico|webp|avif|css|m?js|map|woff2?|ttf|eot|otf|webmanifest)(\?|$))/i &redef;

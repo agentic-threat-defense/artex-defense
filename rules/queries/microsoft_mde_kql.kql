@@ -463,3 +463,43 @@ DeviceProcessEvents
     by DeviceName, AccountName, bin(Timestamp, 15m)
 | where DistinctTactics >= 3
 | order by DistinctTactics desc, Hits desc
+
+
+// ----------------------------------------------------------------------------
+// 11. NemesIIS (CVE-2026-142748) IIS ASP.NET Post-Compile Execution &
+//     MachineKey Persistence Harvest (Microsoft Threat Intel, 2026-12-11)
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(24h)
+| where (
+        InitiatingProcessFileName in~ ("w3wp.exe", "vbc.exe", "csc.exe")
+        and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "whoami.exe", "findstr.exe", "nltest.exe", "curl.exe", "certutil.exe")
+    )
+    or (
+        ProcessCommandLine has "web.config"
+        and ProcessCommandLine has_any ("machineKey", "decryptionKey", "validationKey", "connectionStrings")
+    )
+| summarize
+    Hits = count(),
+    SampleCommands = make_set(ProcessCommandLine, 8),
+    FirstSeen = min(Timestamp),
+    LastSeen = max(Timestamp)
+  by DeviceId, DeviceName, AccountName, InitiatingProcessFileName, FileName
+| order by Hits desc
+
+// ----------------------------------------------------------------------------
+// 12. Agentic Intent-ID & Structured Echo-Banner Session Correlation
+//     (Elastic Security Labs, 2026-12-11 — 3-arm FP-tuned regex)
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(24h)
+| where ProcessCommandLine matches regex @"(?i)(?:^|[ /\\=""':;(])i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}(?:[^a-z0-9_]|$)|(?:artex|pentest|probe|canary)[-_]?i[0-9]{4,7}(?:[^a-z0-9]|$)|(?:temp|tmp|programdata|var|opt|shm|run|html|www|wp-content)[/\\]i[0-9]{4,7}(?:[/\\]|$)|(?:echo[^a-z0-9\r\n]{0,3}={3}[^=\r\n]{1,80}={3}[^a-z0-9\r\n;]{0,3};.*){3}"
+| summarize
+    Hits = count(),
+    DistinctBinaries = dcount(FileName),
+    SampleCommands = make_set(ProcessCommandLine, 8),
+    FirstSeen = min(Timestamp),
+    LastSeen = max(Timestamp)
+  by DeviceId, DeviceName, AccountName, bin(Timestamp, 1h)
+| where Hits >= 2
+| order by Hits desc

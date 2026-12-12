@@ -295,3 +295,28 @@ in(#event_simpleName, values=["DnsRequest", "DnsLookup"])
 | bucket(span=15m, field=[aid, ComputerName, UserName], function=[count(as=hits), count(field=tactic, distinct=true, as=distinct_tactics), collect([tactic], limit=8), collect([CommandLine], limit=10), collect([TargetProcessId], limit=10)])
 | distinct_tactics >= 3
 | sort(distinct_tactics, order=desc)
+
+
+// ----------------------------------------------------------------------------
+// T2-M. NemesIIS (CVE-2026-142748) IIS ASP.NET Post-Compile Execution &
+//       MachineKey Persistence Harvest (Microsoft Threat Intel, 2026-12-11)
+//       Catches ARTEX executing commands ~1s after w3wp.exe invokes vbc/csc
+//       and hunting web.config for ASP.NET machineKey / decryptionKey secrets.
+// ----------------------------------------------------------------------------
+#event_simpleName=ProcessRollup2
+| (
+    (ParentBaseFileName=/^(w3wp|vbc|csc)\.exe$/i AND ImageFileName=/[\/\\](cmd|powershell|pwsh|whoami|findstr|nltest|curl|certutil)\.exe$/i)
+    OR (CommandLine=/web\.config/i AND CommandLine=/(machineKey|decryptionKey|validationKey|connectionStrings)/i)
+  )
+| groupBy([aid, ComputerName, UserName, ParentBaseFileName, ImageFileName], function=[count(as=hits), collect([CommandLine], limit=8), min(@timestamp, as=first_seen), max(@timestamp, as=last_seen)])
+| sort(hits, order=desc)
+
+// ----------------------------------------------------------------------------
+// T2-N. Agentic Intent-ID & Structured Echo-Banner Session Correlation
+//       (Elastic Security Labs, 2026-12-11 — 3-arm FP-tuned regex)
+// ----------------------------------------------------------------------------
+#event_simpleName=ProcessRollup2
+| CommandLine=/(?:^|[ \/\\="':;(])i[0-9]{4,7}[a-z_][a-z0-9_]{0,15}(?:[^a-z0-9_]|$)|(?:artex|pentest|probe|canary)[-_]?i[0-9]{4,7}(?:[^a-z0-9]|$)|(?:temp|tmp|programdata|var|opt|shm|run|html|www|wp-content)[\/\\]i[0-9]{4,7}(?:[\/\\]|$)|(?:echo[^a-z0-9\r\n]{0,3}={3}[^=\r\n]{1,80}={3}[^a-z0-9\r\n;]{0,3};.*){3}/i
+| bucket(span=1h, field=[aid, ComputerName, UserName], function=[count(as=hits), collect([ImageFileName], limit=6), collect([CommandLine], limit=8)])
+| hits >= 2
+| sort(hits, order=desc)
